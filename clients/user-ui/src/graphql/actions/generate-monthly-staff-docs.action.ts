@@ -5,6 +5,8 @@ export const GENERATE_MONTHLY_STAFF_DOCS = gql`
     generateMonthlyStaffDocs(input: $input) {
       spkUrl
       bastUrl
+      spkExcel { filename base64 }
+      bastExcel { filename base64 }
       nomorSPK
       nomorBAST
       expiresAt

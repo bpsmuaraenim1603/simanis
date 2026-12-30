@@ -97,6 +97,9 @@ export class SampleTypeType {
 
 @ObjectType()
 export class SubSurveyActivityType {
+  @Field(() => ID, { nullable: true })
+  ikiId?: string | null;
+
   @Field(() => ID)
   id!: string;
 
@@ -571,6 +574,9 @@ export class StaffYearlyExportRowType {
 
 @ObjectType()
 export class MitraBulananExportRowType {
+  @Field(() => Boolean, { nullable: true })
+  codeOnly?: boolean;
+
   @Field(() => Int)
   month!: number;
 
@@ -722,7 +728,22 @@ export class MonthlyStaffDocPreviewRowType {
 }
 
 @ObjectType()
+export class MonthlyExcelAttachment {
+  @Field()
+  filename!: string;
+
+  @Field()
+  base64!: string;
+}
+
+@ObjectType()
 export class MonthlyStaffDocsOutputType {
+  @Field(() => MonthlyExcelAttachment, { nullable: true })
+  spkExcel?: MonthlyExcelAttachment;
+
+  @Field(() => MonthlyExcelAttachment, { nullable: true })
+  bastExcel?: MonthlyExcelAttachment;
+
   @Field()
   spkUrl!: string;
 

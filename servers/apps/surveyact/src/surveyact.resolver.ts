@@ -92,11 +92,15 @@ export class SurveyActivityResolver {
   }
 
   @Mutation(() => SurveyActivityType)
+  @UseGuards(RolesGuard)
+  @Roles(Role.Admin, Role.Superadmin, Role.Keuangan)
   async createSurveyActivity(@Args('input') input: CreateSurveyActivityDTO) {
     return this.service.create(input);
   }
 
   @Mutation(() => SurveyActivityType)
+  @UseGuards(RolesGuard)
+  @Roles(Role.Admin, Role.Superadmin, Role.Keuangan)
   async updateSurveyActivity(
     @Args('surveyActivityId') surveyActivityId: string,
     @Args('input') input: UpdateSurveyActivityDTO,
@@ -107,16 +111,18 @@ export class SurveyActivityResolver {
   @Mutation(() => SubSurveyActivityType)
   async createSubSurveyActivity(
     @Args('input') input: CreateSubSurveyActivityDTO,
+    @Context() ctx: any,
   ) {
-    return this.service.createSubSurveyActivity(input);
+    return this.service.createSubSurveyActivity(input, ctx.req.user.id);
   }
 
   @Mutation(() => SubSurveyActivityType)
   async updateSubSurveyActivity(
     @Args('subSurveyActivityId') subSurveyActivityId: string,
     @Args('input') input: UpdateSubSurveyActivityDTO,
+    @Context() ctx: any,
   ) {
-    return this.service.updateSubSurveyActivity(subSurveyActivityId, input);
+    return this.service.updateSubSurveyActivity(subSurveyActivityId, input, ctx.req.user.id);
   }
 
   @Query(() => [SubSurveyActivityType])
@@ -506,6 +512,8 @@ export class SurveyActivityResolver {
   }
 
   @Mutation(() => DeleteResult)
+  @UseGuards(RolesGuard)
+  @Roles(Role.Admin, Role.Superadmin, Role.Keuangan)
   async deleteSurveyActivity(
     @Args('input') input: DeleteByIdInput,
   ): Promise<DeleteResult> {
@@ -515,8 +523,9 @@ export class SurveyActivityResolver {
   @Mutation(() => DeleteResult)
   async deleteSubSurveyActivity(
     @Args('input') input: DeleteByIdInput,
+    @Context() ctx: any,
   ): Promise<DeleteResult> {
-    return this.service.deleteSubSurveyActivity(input);
+    return this.service.deleteSubSurveyActivity(input, ctx.req.user.id);
   }
 
   @Mutation(() => DeleteResult)

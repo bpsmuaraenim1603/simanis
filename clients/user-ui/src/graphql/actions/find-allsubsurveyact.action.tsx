@@ -9,6 +9,7 @@ export const GET_ALL_SUB_SURVEY_ACTIVITIES: DocumentNode = gql`
       name
       slug
       surveyActivityId
+      ikiId
       startDate
       endDate
       handoverMonth

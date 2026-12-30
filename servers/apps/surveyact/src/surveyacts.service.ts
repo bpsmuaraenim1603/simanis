@@ -1,3 +1,15 @@
+import { indicatorAccess, validateActivityIki } from './indicators';
+import {
+  allocate,
+  closedThrough,
+  codeFor,
+  emptyLedger,
+  kinds,
+  memberKey,
+  Kind,
+  Ledger,
+  Member,
+} from './monthly-document-numbers';
 import {
   BadRequestException,
   ForbiddenException,
@@ -37,6 +49,7 @@ import {
   User,
   SubSurveyStatus,
   ProgressRole,
+  Prisma,
 } from '@prisma/client';
 import { HttpService } from '@nestjs/axios';
 import { identity, lastValueFrom } from 'rxjs';
@@ -51,21 +64,10 @@ import * as path from 'node:path';
 import { createClient } from '@supabase/supabase-js';
 import { StorageService } from './storage.service';
 import * as XLSX from 'xlsx';
-import JSZip from 'jszip';
+import JSZip = require('jszip');
 import PizZip from 'pizzip';
 import Docxtemplater from 'docxtemplater';
-const DocxMerger = require('docx-merger');
-import {
-  Document,
-  Packer,
-  Paragraph,
-  Table,
-  TableRow,
-  TableCell,
-  TextRun,
-  WidthType,
-  PageBreak,
-} from 'docx';
+import { renderMonthlyAttachment } from './monthly-attachment';
 
 const supabase = createClient(
   process.env.SUPABASE_URL!,
@@ -118,17 +120,12 @@ function normalizeBlockCount(
   return v;
 }
 
-function toNumberLoose(v: any): number {
-  if (v == null) return 0;
-  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
-  const s = String(v).trim();
-  if (!s) return 0;
-  // buang semua non-digit kecuali minus
-  const digits = s.replace(/[^\d-]/g, '');
-  if (!digits || digits === '-') return 0;
-  const n = Number(digits);
-  return Number.isFinite(n) ? n : 0;
-}
+const spkPeriodFields = {
+  startDate: true,
+  endDate: true,
+  spkHandoverMonth: true,
+  handoverMonth: true, // Data lama sebelum bulan SPK dan BAST dipisah.
+} as const;
 
 @Injectable()
 export class SurveyActivityService {
@@ -138,34 +135,10 @@ export class SurveyActivityService {
     private readonly storage: StorageService,
   ) {}
 
-  private readonly MONTHLY_DOC_SPK_START_KEY = 'MONTHLY_DOC_SPK_START_NUMBER';
-  private readonly MONTHLY_DOC_BAST_START_KEY = 'MONTHLY_DOC_BAST_START_NUMBER';
-  private readonly MONTHLY_DOC_SPK_CURRENT_KEY =
-    'MONTHLY_DOC_SPK_CURRENT_NUMBER';
-  private readonly MONTHLY_DOC_BAST_CURRENT_KEY =
-    'MONTHLY_DOC_BAST_CURRENT_NUMBER';
   private readonly MONTHLY_DOC_SPK_FORMAT_KEY = 'MONTHLY_DOC_SPK_FORMAT';
   private readonly MONTHLY_DOC_BAST_FORMAT_KEY = 'MONTHLY_DOC_BAST_FORMAT';
   private readonly DEFAULT_SPK_FORMAT = '{KODE}/16030/HK.600/{MM}/SPK/{YYYY}';
   private readonly DEFAULT_BAST_FORMAT = '{KODE}/16030/HK.600/{MM}/BAST/{YYYY}';
-
-  private parsePositiveInt(value: any, fallback: number) {
-    const n = Number(value);
-    if (!Number.isFinite(n)) return fallback;
-    const out = Math.floor(n);
-    return out >= 1 ? out : fallback;
-  }
-
-  private buildAutoDocNumber(
-    seq: number,
-    docType: 'SPK' | 'BAST',
-    month: number,
-    year: number,
-  ) {
-    const mm = String(month).padStart(2, '0');
-    const no = String(seq).padStart(3, '0');
-    return `B-${no}/16030/HK.600/${mm}/${docType}/${year}`;
-  }
 
   private buildMonthlyDocNumberFromCode(
     code: string,
@@ -203,191 +176,142 @@ export class SurveyActivityService {
     return value || fallback;
   }
 
-  private async getMonthlyStaffDocCode(input: {
-    userId: string;
-    month: number;
-    year: number;
-    docType?: 'SPK' | 'BAST';
-  }) {
-    const month = Number(input.month);
-    const year = Number(input.year);
-    const docType = input.docType === 'BAST' ? 'BAST' : 'SPK';
-
-    if (!input.userId) throw new BadRequestException('userId wajib diisi');
-    if (!Number.isInteger(month) || month < 1 || month > 12) {
-      throw new BadRequestException('month harus 1-12');
+  private async monthlyRegister(
+    tx: Prisma.TransactionClient,
+    year: number,
+    pin: Partial<Record<Kind, number>> & { userId?: string } = {},
+  ) {
+    if (!Number.isInteger(year) || year < 1900 || year > 9999)
+      throw new BadRequestException('Tahun tidak valid.');
+    const key = 'MITRA_MONTHLY_REGISTER_V1_' + year;
+    // Transaction-scoped lock also protects the first insert for this year.
+    await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(16030600, ${year}::int)`;
+    const previous = await tx.systemSetting.findUnique({ where: { key } });
+    const locked: Ledger = previous
+      ? JSON.parse(previous.value)
+      : emptyLedger();
+    const recaps = await tx.monthlyAdminDocRecap.findMany({
+      where: { year },
+      select: { userId: true, month: true, spkNumber: true, bastNumber: true },
+    });
+    const saved: Record<Kind, Record<string, string>> = { SPK: {}, BAST: {} };
+    for (const rec of recaps) {
+      const k = memberKey(rec.month, rec.userId);
+      for (const kind of kinds) {
+        const number = (
+          kind === 'SPK' ? rec.spkNumber : rec.bastNumber
+        )?.trim();
+        if (!number) continue;
+        saved[kind][k] = number;
+        // Seed from documents issued before the register existed.
+        const n = number.match(/^B-(\d+)(?:\D|$)/i);
+        if (
+          year >= 2027 &&
+          n &&
+          Number(n[1]) > 0 &&
+          locked[kind][k] === undefined
+        )
+          locked[kind][k] = Number(n[1]);
+      }
     }
-    if (!Number.isInteger(year) || year < 1900) {
-      throw new BadRequestException('year tidak valid');
-    }
-
-    const anchorYear = month === 12 ? year : year - 1;
-    const from = new Date(anchorYear, 11, 1);
-    const to = new Date(year, month, 0, 23, 59, 59, 999);
-
-    const rows = await this.prisma.userProgress.findMany({
+    const rows = await tx.userProgress.findMany({
       where: {
         progressRole: { in: ['PETUGAS', 'PENGAWAS'] },
-        user: {
-          primaryRole: 'User',
-        },
+        user: { primaryRole: 'User' },
         subSurveyActivity: {
-          startDate: { lte: to },
-          endDate: { gte: from },
+          startDate: { lt: new Date(year + 1, 0, 1) },
+          endDate: { gte: new Date(year - 1, 0, 1) }, // Include prior-year activities handed over this year.
         },
       },
       select: {
         userId: true,
-        user: {
-          select: {
-            name: true,
-            roles: true,
-            primaryRole: true,
-          },
-        },
+        user: { select: { name: true } },
         subSurveyActivity: {
-          select: {
-            startDate: true,
-            endDate: true,
-            handoverMonth: true,
-            spkHandoverMonth: true,
-            bastHandoverMonth: true,
-          },
+          select: { ...spkPeriodFields, bastHandoverMonth: true },
         },
       },
     });
-
-    const byUserMonth = new Map<
-      string,
-      { userId: string; name: string; year: number; month: number }
-    >();
-
+    const members: Record<Kind, Member[]> = { SPK: [], BAST: [] };
     for (const r of rows) {
-      if (String(r.user?.primaryRole ?? '') !== 'User') continue;
-      const ssa = r.subSurveyActivity;
-      const d = ssa?.startDate;
-      if (!d || !ssa) continue;
-
-      const rowYear = this.getActivityReportYear(ssa, docType);
-      const rowMonth = this.getActivityReportMonth(ssa, docType);
-      const reportDate = new Date(rowYear, rowMonth - 1, 1);
-      if (reportDate < from || reportDate > to) continue;
-
-      const key = `${rowYear}||${rowMonth}||${r.userId}`;
-      if (!byUserMonth.has(key)) {
-        byUserMonth.set(key, {
+      const a = r.subSurveyActivity;
+      if (!a) continue;
+      for (const kind of kinds) {
+        if (this.getActivityReportYear(a, kind) !== year) continue;
+        members[kind].push({
           userId: r.userId,
-          name: String(r.user?.name ?? ''),
-          year: rowYear,
-          month: rowMonth,
+          name: r.user.name ?? '',
+          month: this.getActivityReportMonth(a, kind),
         });
       }
     }
-
-    const ordered = Array.from(byUserMonth.values()).sort((a, b) => {
-      const aTime = a.year * 100 + a.month;
-      const bTime = b.year * 100 + b.month;
-      if (aTime !== bTime) return aTime - bTime;
-      const nameCompare = a.name.localeCompare(b.name, 'id', {
-        sensitivity: 'base',
-      });
-      if (nameCompare !== 0) return nameCompare;
-      return a.userId.localeCompare(b.userId);
-    });
-
-    const targetKey = `${year}||${month}||${input.userId}`;
-    const idx = ordered.findIndex(
-      (x) => `${x.year}||${x.month}||${x.userId}` === targetKey,
-    );
-
-    if (idx < 0) {
-      throw new BadRequestException(
-        `Kode ${docType} tidak ditemukan untuk petugas dan bulan tersebut.`,
+    const closed = closedThrough(year);
+    const result = emptyLedger();
+    for (const kind of kinds) {
+      result[kind] = allocate(
+        locked[kind],
+        members[kind],
+        closed,
+        locked.closed,
       );
+      if (pin.userId && pin[kind]) {
+        const k = memberKey(pin[kind]!, pin.userId);
+        if (result[kind][k]) locked[kind][k] = result[kind][k];
+      }
     }
-
-    return `B-${String(idx + 1).padStart(3, '0')}`;
+    if (closed) locked.closed = Math.max(closed, locked.closed ?? 0);
+    const value = JSON.stringify(locked);
+    if (
+      year >= 2027 &&
+      value !== (previous?.value ?? JSON.stringify(emptyLedger()))
+    ) {
+      await tx.systemSetting.upsert({
+        where: { key },
+        create: { key, value },
+        update: { value },
+      });
+    }
+    return { result, saved };
   }
 
-  private async reserveNextMonthlyDocSequence(
-    tx: PrismaService | any,
-    kind: 'SPK' | 'BAST',
+  // Capture the existing list before a late addition, even when nobody
+  // opened the report after month-end. The write shares the assignment's transaction.
+  private async snapshotBeforeLateEntry(
+    tx: Prisma.TransactionClient,
+    id?: string | string[] | null,
+    changes: Record<string, unknown> = {},
   ) {
-    const startKey =
-      kind === 'SPK'
-        ? this.MONTHLY_DOC_SPK_START_KEY
-        : this.MONTHLY_DOC_BAST_START_KEY;
-    const currentKey =
-      kind === 'SPK'
-        ? this.MONTHLY_DOC_SPK_CURRENT_KEY
-        : this.MONTHLY_DOC_BAST_CURRENT_KEY;
-
-    const [startRow, currentRow] = await Promise.all([
-      tx.systemSetting.findUnique({
-        where: { key: startKey },
-        select: { value: true },
-      }),
-      tx.systemSetting.findUnique({
-        where: { key: currentKey },
-        select: { value: true },
-      }),
-    ]);
-
-    const startNumber = this.parsePositiveInt(startRow?.value, 1);
-    const currentNumber = this.parsePositiveInt(
-      currentRow?.value,
-      startNumber - 1,
-    );
-    const nextNumber = Math.max(currentNumber + 1, startNumber);
-
-    await tx.systemSetting.upsert({
-      where: { key: currentKey },
-      create: {
-        key: currentKey,
-        value: String(nextNumber),
-      },
-      update: {
-        value: String(nextNumber),
-      },
-    });
-
-    return nextNumber;
+    if (!id) return;
+    const select = { ...spkPeriodFields, bastHandoverMonth: true };
+    const activities = Array.isArray(id)
+      ? await tx.subSurveyActivity.findMany({
+          where: { id: { in: id } },
+          select,
+        })
+      : [await tx.subSurveyActivity.findUnique({ where: { id }, select })];
+    const targets = new Set<number>();
+    for (const a of activities) {
+      if (!a) continue;
+      for (const activity of [a, { ...a, ...changes }]) {
+        for (const kind of kinds) {
+          const year = this.getActivityReportYear(activity, kind);
+          const month = this.getActivityReportMonth(activity, kind);
+          const closed = closedThrough(year);
+          if (year < 2027 || month > closed) continue;
+          targets.add(year);
+        }
+      }
+    }
+    for (const year of [...targets].sort((a, b) => a - b)) {
+      await this.monthlyRegister(tx, year);
+    }
   }
 
-  private async resolveMonthlyDocNumbers(input: {
-    userId: string;
-    year: number;
-    month: number;
-    spkMonth?: number | null;
-    spkYear?: number | null;
-    bastMonth?: number | null;
-    bastYear?: number | null;
-    nomorSPK?: string | null;
-    nomorBAST?: string | null;
-  }) {
-    const manualSPK = String(input.nomorSPK ?? '').trim();
-    const manualBAST = String(input.nomorBAST ?? '').trim();
-    if (manualSPK && manualBAST) {
-      return { nomorSPK: manualSPK, nomorBAST: manualBAST };
-    }
-    const spkMonth = Number(input.spkMonth ?? input.month);
-    const spkYear = Number(input.spkYear ?? input.year);
-    const bastMonth = Number(input.bastMonth ?? input.month);
-    const bastYear = Number(input.bastYear ?? input.year);
-
-    const [spkCode, bastCode, spkFormat, bastFormat] = await Promise.all([
-      this.getMonthlyStaffDocCode({
-        userId: input.userId,
-        year: spkYear,
-        month: spkMonth,
-        docType: 'SPK',
-      }),
-      this.getMonthlyStaffDocCode({
-        userId: input.userId,
-        year: bastYear,
-        month: bastMonth,
-        docType: 'BAST',
-      }),
+  private async documentNumbers(
+    year: number,
+    pin: Partial<Record<Kind, number>> & { userId?: string } = {},
+  ) {
+    const [{ result, saved }, spkFormat, bastFormat] = await Promise.all([
+      this.prisma.$transaction((tx) => this.monthlyRegister(tx, year, pin)),
       this.getSettingString(
         this.MONTHLY_DOC_SPK_FORMAT_KEY,
         this.DEFAULT_SPK_FORMAT,
@@ -397,26 +321,36 @@ export class SurveyActivityService {
         this.DEFAULT_BAST_FORMAT,
       ),
     ]);
-
-    return {
-      nomorSPK:
-        manualSPK ||
-        this.buildMonthlyDocNumberFromCode(
-          spkCode,
-          'SPK',
-          spkMonth,
-          spkYear,
-          spkFormat,
-        ),
-      nomorBAST:
-        manualBAST ||
-        this.buildMonthlyDocNumberFromCode(
-          bastCode,
-          'BAST',
-          bastMonth,
-          bastYear,
-          bastFormat,
-        ),
+    return (userId: string, month: number) => {
+      const k = memberKey(month, userId);
+      const spkCode = codeFor(result.SPK[k]);
+      const bastCode = codeFor(result.BAST[k]);
+      return {
+        spkCode,
+        bastCode,
+        nomorSPK:
+          saved.SPK[k] ||
+          (spkCode
+            ? this.buildMonthlyDocNumberFromCode(
+                spkCode,
+                'SPK',
+                month,
+                year,
+                spkFormat,
+              )
+            : ''),
+        nomorBAST:
+          saved.BAST[k] ||
+          (bastCode
+            ? this.buildMonthlyDocNumberFromCode(
+                bastCode,
+                'BAST',
+                month,
+                year,
+                bastFormat,
+              )
+            : ''),
+      };
     };
   }
 
@@ -425,56 +359,10 @@ export class SurveyActivityService {
     month: number,
     year: number,
   ) {
-    const [spkFormat, bastFormat] = await Promise.all([
-      this.getSettingString(
-        this.MONTHLY_DOC_SPK_FORMAT_KEY,
-        this.DEFAULT_SPK_FORMAT,
-      ),
-      this.getSettingString(
-        this.MONTHLY_DOC_BAST_FORMAT_KEY,
-        this.DEFAULT_BAST_FORMAT,
-      ),
-    ]);
-
-    let nomorSPK = '';
-    let nomorBAST = '';
-
-    try {
-      const spkCode = await this.getMonthlyStaffDocCode({
-        userId,
-        month,
-        year,
-        docType: 'SPK',
-      });
-      nomorSPK = this.buildMonthlyDocNumberFromCode(
-        spkCode,
-        'SPK',
-        month,
-        year,
-        spkFormat,
-      );
-    } catch {
-      nomorSPK = '';
-    }
-
-    try {
-      const bastCode = await this.getMonthlyStaffDocCode({
-        userId,
-        month,
-        year,
-        docType: 'BAST',
-      });
-      nomorBAST = this.buildMonthlyDocNumberFromCode(
-        bastCode,
-        'BAST',
-        month,
-        year,
-        bastFormat,
-      );
-    } catch {
-      nomorBAST = '';
-    }
-
+    if (!userId || !Number.isInteger(month) || month < 1 || month > 12)
+      throw new BadRequestException('Mitra atau bulan tidak valid.');
+    const numbers = await this.documentNumbers(year);
+    const { nomorSPK, nomorBAST } = numbers(userId, month);
     return { nomorSPK, nomorBAST };
   }
 
@@ -735,7 +623,11 @@ export class SurveyActivityService {
     });
   }
 
-  async createSubSurveyActivity(input: CreateSubSurveyActivityDTO) {
+  async createSubSurveyActivity(
+    input: CreateSubSurveyActivityDTO,
+    actorId: string,
+  ) {
+    const { ikiId, ...fields } = input;
     const handoverMonth = this.normalizeMonthOrNull(
       (input as any).handoverMonth,
     );
@@ -745,29 +637,42 @@ export class SurveyActivityService {
     const bastHandoverMonth = this.normalizeMonthOrNull(
       (input as any).bastHandoverMonth ?? handoverMonth,
     );
-    return this.prisma.subSurveyActivity.create({
-      data: {
-        ...input,
-        handoverMonth: null,
-        spkHandoverMonth,
-        bastHandoverMonth,
-      },
+    return this.prisma.$transaction(async (tx) => {
+      await validateActivityIki(
+        tx,
+        actorId,
+        input.surveyActivityId,
+        ikiId,
+        input.startDate,
+      );
+      const activity = await tx.subSurveyActivity.create({
+        data: {
+          ...fields,
+          handoverMonth: null,
+          spkHandoverMonth,
+          bastHandoverMonth,
+        },
+      });
+      await tx.activityIki.create({ data: { activityId: activity.id, ikiId } });
+      return { ...activity, ikiId };
     });
   }
 
   async updateSubSurveyActivity(
     subSurveyActivityId: string,
     updateData: UpdateSubSurveyActivityDTO,
+    actorId: string,
   ) {
+    const { ikiId, ...fields } = updateData;
     const existing = await this.prisma.subSurveyActivity.findUnique({
       where: { id: subSurveyActivityId },
-      select: { startDate: true, endDate: true },
+      select: { startDate: true, endDate: true, surveyActivityId: true },
     });
     if (!existing)
       throw new NotFoundException('SubSurveyActivity tidak ditemukan');
 
     const cleanedData: any = Object.fromEntries(
-      Object.entries(updateData).filter(([_, value]) => value !== undefined),
+      Object.entries(fields).filter(([_, value]) => value !== undefined),
     );
     const legacyHandoverMonth = this.normalizeMonthOrNull(
       cleanedData.handoverMonth,
@@ -783,9 +688,26 @@ export class SurveyActivityService {
         cleanedData.bastHandoverMonth ?? legacyHandoverMonth,
       );
     }
-    return this.prisma.subSurveyActivity.update({
-      where: { id: subSurveyActivityId },
-      data: cleanedData,
+    return this.prisma.$transaction(async (tx) => {
+      await validateActivityIki(
+        tx,
+        actorId,
+        fields.surveyActivityId,
+        ikiId,
+        fields.startDate,
+        existing.surveyActivityId,
+      );
+      await this.snapshotBeforeLateEntry(tx, subSurveyActivityId, cleanedData);
+      const activity = await tx.subSurveyActivity.update({
+        where: { id: subSurveyActivityId },
+        data: cleanedData,
+      });
+      await tx.activityIki.upsert({
+        where: { activityId: activity.id },
+        create: { activityId: activity.id, ikiId },
+        update: { ikiId },
+      });
+      return { ...activity, ikiId };
     });
   }
 
@@ -806,31 +728,24 @@ export class SurveyActivityService {
     const actorId = actor?.id;
     if (!actorId) return [];
 
-    if (this.canAccessAll(actor)) {
-      return this.prisma.subSurveyActivity.findMany({
-        where: { surveyActivityId },
-      });
-    }
-
-    const team = await this.prisma.surveyActivity.findUnique({
-      where: { id: surveyActivityId },
-      select: { chiefId: true },
-    });
-
-    const isChief = team?.chiefId === actorId;
-
-    if (isChief) {
-      return this.prisma.subSurveyActivity.findMany({
-        where: { surveyActivityId },
-      });
-    }
-
-    return this.prisma.subSurveyActivity.findMany({
+    const activities = await this.prisma.subSurveyActivity.findMany({
       where: {
         surveyActivityId,
-        UserProgress: { some: { userId: actorId } },
+        ...(this.canAccessAll(actor)
+          ? {}
+          : {
+              OR: [
+                { surveyActivity: { chiefId: actorId } },
+                { UserProgress: { some: { userId: actorId } } },
+              ],
+            }),
       },
+      include: { indicatorLink: { select: { ikiId: true } } },
     });
+    return activities.map(({ indicatorLink, ...activity }) => ({
+      ...activity,
+      ikiId: indicatorLink?.ikiId ?? null,
+    }));
   }
 
   async findAllSubSurveyActivity() {
@@ -868,14 +783,17 @@ export class SurveyActivityService {
     });
   }
 
-  private async ensureSupervisorProgress(params: {
-    subSurveyActivityId?: string | null;
-    superVisorId?: string | null;
-    districtId?: string | null;
-    blockCount?: string | null;
-    villageId?: string | null;
-    docsBillPengawas?: string | null;
-  }) {
+  private async ensureSupervisorProgress(
+    tx: Prisma.TransactionClient,
+    params: {
+      subSurveyActivityId?: string | null;
+      superVisorId?: string | null;
+      districtId?: string | null;
+      blockCount?: string | null;
+      villageId?: string | null;
+      docsBillPengawas?: string | null;
+    },
+  ) {
     const subSurveyActivityId = params.subSurveyActivityId ?? null;
     const superVisorId = params.superVisorId ?? null;
     const districtId = params.districtId ?? null;
@@ -884,7 +802,7 @@ export class SurveyActivityService {
     const docsBillPengawas = params.docsBillPengawas ?? null;
     if (!subSurveyActivityId || !superVisorId) return;
 
-    const supUser = await this.prisma.user.findUnique({
+    const supUser = await tx.user.findUnique({
       where: { id: superVisorId },
       select: { districtId: true, villageId: true, primaryRole: true },
     });
@@ -892,35 +810,36 @@ export class SurveyActivityService {
     const supDistrictId = supUser?.districtId ?? districtId ?? null;
     const supVillageId = supUser?.villageId ?? villageId ?? null;
 
-    const exists = await this.prisma.userProgress.findFirst({
+    const exists = await tx.userProgress.findFirst({
       where: {
         userId: superVisorId,
         subSurveyActivityId,
         progressRole: 'PENGAWAS',
         blockCount: blockCount,
       },
-      select: { id: true },
+      select: { id: true, docsBill: true },
     });
+    const amount = docsBillPengawas?.trim();
+    if (amount && this.parseMoney(amount) > this.parseMoney(exists?.docsBill)) {
+      await this.assertMonthlyBillLimit(tx, {
+        userId: superVisorId,
+        subSurveyActivityId,
+        addAmount: this.parseMoney(amount),
+        excludeProgressIds: exists ? [exists.id] : [],
+      });
+    }
     if (exists) {
-      await this.prisma.userProgress.update({
+      await tx.userProgress.update({
         where: { id: exists.id },
-        data: { districtId: supDistrictId, villageId: supVillageId },
+        data: {
+          districtId: supDistrictId,
+          villageId: supVillageId,
+          ...(amount ? { docsBill: amount } : {}),
+        },
       });
       return;
     }
-
-    const supBill = this.parseMoney(
-      docsBillPengawas && String(docsBillPengawas).trim()
-        ? String(docsBillPengawas).trim()
-        : '0',
-    );
-
-    await this.assertMonthlyBillLimit({
-      userId: superVisorId,
-      subSurveyActivityId,
-      addAmount: supBill,
-    });
-    await this.prisma.userProgress.create({
+    await tx.userProgress.create({
       data: {
         userId: superVisorId,
         subSurveyActivityId,
@@ -932,10 +851,7 @@ export class SurveyActivityService {
         blockCount: blockCount,
         districtId: supDistrictId,
         villageId: supVillageId,
-        docsBill:
-          docsBillPengawas && String(docsBillPengawas).trim()
-            ? String(docsBillPengawas).trim()
-            : '0',
+        docsBill: amount || '0',
         superVisorId: null,
       },
     });
@@ -1021,79 +937,45 @@ export class SurveyActivityService {
       }
     }
 
-    const addPetugas = this.parseMoney((rest as any)?.docsBill ?? null);
-    await this.assertMonthlyBillLimit({
-      userId: input.userId,
-      subSurveyActivityId: input.subSurveyActivityId,
-      addAmount: addPetugas,
-    });
-
-    const created = await this.prisma.userProgress.create({
-      data: {
-        ...rest,
-        totalAssigned,
-        submitCount,
-        approvedCount,
-        rejectedCount,
-        samples: samples
-          ? {
-              create: samples,
-            }
-          : undefined,
-        progressRole: 'PETUGAS',
-      },
-      include: {
-        samples: true,
-      },
-    });
-
-    await this.ensureSupervisorProgress({
-      superVisorId: created.superVisorId,
-      subSurveyActivityId: created.subSurveyActivityId,
-      districtId: created.districtId,
-      blockCount: created.blockCount,
-      villageId: created.villageId,
-      docsBillPengawas: forcedDocsBillPengawas ?? null,
-    });
-
-    if (
-      created.superVisorId &&
-      forcedDocsBillPengawas &&
-      String(forcedDocsBillPengawas).trim()
-    ) {
-      const existingSup = await this.prisma.userProgress.findFirst({
-        where: {
-          userId: created.superVisorId,
-          subSurveyActivityId: created.subSurveyActivityId,
-          progressRole: 'PENGAWAS',
-          blockCount: created.blockCount ?? null,
-        },
-        select: { id: true, docsBill: true },
+    // Kedua penugasan harus berhasil bersama, termasuk validasi honor pengawas.
+    const created = await this.prisma.$transaction(async (tx) => {
+      await this.snapshotBeforeLateEntry(tx, input.subSurveyActivityId);
+      const addPetugas = this.parseMoney((rest as any)?.docsBill ?? null);
+      await this.assertMonthlyBillLimit(tx, {
+        userId: input.userId,
+        subSurveyActivityId: input.subSurveyActivityId,
+        addAmount: addPetugas,
       });
-      const nextSup = this.parseMoney(String(forcedDocsBillPengawas).trim());
-      const prevSup = this.parseMoney(existingSup?.docsBill ?? null);
-      const deltaSup = Math.max(0, nextSup - prevSup);
-      const superVisorId = created.superVisorId;
-      const subSurveyActivityId = created.subSurveyActivityId;
 
-      if (superVisorId && subSurveyActivityId) {
-        await this.assertMonthlyBillLimit({
-          userId: superVisorId,
-          subSurveyActivityId: subSurveyActivityId,
-          addAmount: deltaSup,
-        });
-      }
-
-      await this.prisma.userProgress.updateMany({
-        where: {
-          userId: created.superVisorId,
-          subSurveyActivityId: created.subSurveyActivityId,
-          progressRole: 'PENGAWAS',
-          blockCount: created.blockCount ?? null,
+      const created = await tx.userProgress.create({
+        data: {
+          ...rest,
+          totalAssigned,
+          submitCount,
+          approvedCount,
+          rejectedCount,
+          samples: samples
+            ? {
+                create: samples,
+              }
+            : undefined,
+          progressRole: 'PETUGAS',
         },
-        data: { docsBill: String(forcedDocsBillPengawas ?? '0').trim() },
+        include: {
+          samples: true,
+        },
       });
-    }
+
+      await this.ensureSupervisorProgress(tx, {
+        superVisorId: created.superVisorId,
+        subSurveyActivityId: created.subSurveyActivityId,
+        districtId: created.districtId,
+        blockCount: created.blockCount,
+        villageId: created.villageId,
+        docsBillPengawas: forcedDocsBillPengawas ?? null,
+      });
+      return created;
+    });
 
     const [sub, user, supervisor] = await Promise.all([
       created.subSurveyActivityId
@@ -1440,16 +1322,25 @@ export class SurveyActivityService {
       const forcedDocsBillPengawas =
         nextSupId && !pengawasCanReceiveHonor ? '0' : docsBillPengawas;
 
-      if (
-        Object.prototype.hasOwnProperty.call(rest as any, 'docsBill') &&
-        upBefore.subSurveyActivityId
-      ) {
-        const nextBill = this.parseMoney((rest as any)?.docsBill ?? null);
-
-        await this.assertMonthlyBillLimit({
-          userId: upBefore.userId,
-          subSurveyActivityId: upBefore.subSurveyActivityId,
-          addAmount: nextBill,
+      const nextSubId =
+        rest.subSurveyActivityId ?? upBefore.subSurveyActivityId;
+      const moved =
+        nextUserId !== upBefore.userId ||
+        nextSubId !== upBefore.subSurveyActivityId;
+      if (moved || nextSupId !== upBefore.superVisorId) {
+        await this.snapshotBeforeLateEntry(
+          tx,
+          nextSubId && nextSubId !== upBefore.subSurveyActivityId
+            ? [upBefore.subSurveyActivityId, nextSubId]
+            : nextSubId,
+        );
+      }
+      if (nextSubId && (moved || 'docsBill' in rest)) {
+        const nextBill = 'docsBill' in rest ? rest.docsBill : upBefore.docsBill;
+        await this.assertMonthlyBillLimit(tx, {
+          userId: nextUserId,
+          subSurveyActivityId: nextSubId,
+          addAmount: this.parseMoney(nextBill),
           excludeProgressIds: [id],
         });
       }
@@ -1525,6 +1416,14 @@ export class SurveyActivityService {
           });
 
           if (!existsNew && oldSupProgress) {
+            if (isChangeSupervisor && forcedDocsBillPengawas === undefined) {
+              await this.assertMonthlyBillLimit(tx, {
+                userId: newSup,
+                subSurveyActivityId: upAfter.subSurveyActivityId,
+                addAmount: this.parseMoney(oldSupProgress.docsBill),
+                excludeProgressIds: [oldSupProgress.id],
+              });
+            }
             await tx.userProgress.update({
               where: { id: oldSupProgress.id },
               data: {
@@ -1596,15 +1495,16 @@ export class SurveyActivityService {
             );
           }
 
-          const nextSup = this.parseMoney(forcedDocsBillPengawas ?? null);
-          const prevSup = this.parseMoney(targetSup.docsBill ?? null);
-
-          const delta = Math.max(0, nextSup - prevSup);
-          if (delta > 0) {
-            await this.assertMonthlyBillLimit({
+          // Baris lama dikecualikan, jadi periksa nilai pengganti secara penuh.
+          const nextSup = this.parseMoney(forcedDocsBillPengawas);
+          if (
+            isChangeSupervisor ||
+            nextSup > this.parseMoney(targetSup.docsBill)
+          ) {
+            await this.assertMonthlyBillLimit(tx, {
               userId: upAfter.superVisorId,
               subSurveyActivityId: upAfter.subSurveyActivityId,
-              addAmount: delta,
+              addAmount: nextSup,
               excludeProgressIds: [targetSup.id],
             });
           }
@@ -2424,39 +2324,30 @@ export class SurveyActivityService {
     };
   }
 
-  private async assertMonthlyBillLimit(params: {
-    userId: string;
-    subSurveyActivityId: string;
-    addAmount: number;
-    now?: Date;
-    excludeProgressIds?: string[];
-  }) {
-    const { userId, subSurveyActivityId } = params;
-    const addAmount = Number(params.addAmount ?? 0);
-
+  private async assertMonthlyBillLimit(
+    tx: Prisma.TransactionClient,
+    params: {
+      userId: string;
+      subSurveyActivityId: string;
+      addAmount: number;
+      excludeProgressIds?: string[];
+    },
+  ) {
+    const {
+      userId,
+      subSurveyActivityId,
+      addAmount,
+      excludeProgressIds = [],
+    } = params;
     if (!Number.isFinite(addAmount) || addAmount <= 0) return;
-
-    const now = params.now ?? new Date();
-
     const [u, sub] = await Promise.all([
-      this.prisma.user.findUnique({
+      tx.user.findUnique({
         where: { id: userId },
-        select: {
-          limit_bill: true,
-          name: true,
-          primaryRole: true,
-        },
+        select: { limit_bill: true, name: true, primaryRole: true },
       }),
-      this.prisma.subSurveyActivity.findUnique({
+      tx.subSurveyActivity.findUnique({
         where: { id: subSurveyActivityId },
-        select: {
-          startDate: true,
-          endDate: true,
-          name: true,
-          handoverMonth: true,
-          spkHandoverMonth: true,
-          bastHandoverMonth: true,
-        },
+        select: { name: true, ...spkPeriodFields },
       }),
     ]);
 
@@ -2470,68 +2361,46 @@ export class SurveyActivityService {
     const limit = this.parseMoney(u.limit_bill);
     if (!Number.isFinite(limit) || limit <= 0) return;
 
-    const activityStart = new Date(sub.startDate);
-
-    const billMonth =
-      Number(sub.handoverMonth) ||
-      activityStart.getMonth() + 1 ||
-      now.getMonth() + 1;
-
-    const billYear = activityStart.getFullYear() || now.getFullYear();
-
-    const { from, to } = this.monthRange(billMonth, billYear);
-
-    const yearStart = new Date(billYear, 0, 1);
-    const yearEnd = new Date(billYear, 11, 31, 23, 59, 59, 999);
-
-    const excludeIds = (params.excludeProgressIds ?? []).filter(Boolean);
-
-    const progresses = await this.prisma.userProgress.findMany({
+    const month = this.getActivityReportMonth(sub, 'SPK');
+    const year = this.getActivityReportYear(sub, 'SPK');
+    // Rentang tahun hanya membatasi kandidat. Kegiatan lintas bulan
+    // dibebankan tepat sekali, sesuai periode SPK di Pemakaian Mitra Bulanan.
+    const progresses = await tx.userProgress.findMany({
       where: {
         userId,
         progressRole: { in: ['PETUGAS', 'PENGAWAS'] },
-        user: {
-          primaryRole: 'User',
-        },
-        ...(excludeIds.length
-          ? {
-              NOT: excludeIds.map((id) => ({ id })),
-            }
+        ...(excludeProgressIds.length
+          ? { id: { notIn: excludeProgressIds } }
           : {}),
         subSurveyActivity: {
-          OR: [
-            {
-              handoverMonth: billMonth,
-              startDate: { lte: yearEnd },
-              endDate: { gte: yearStart },
-            },
-            {
-              handoverMonth: null,
-              startDate: { lte: to },
-              endDate: { gte: from },
-            },
-          ],
+          startDate: { lt: new Date(year + 1, 0, 1) },
+          endDate: { gte: new Date(year, 0, 1) },
         },
       },
       select: {
         docsBill: true,
+        subSurveyActivity: { select: spkPeriodFields },
       },
     });
 
-    const currentTotal = progresses.reduce(
-      (acc, p) => acc + this.parseMoney(p.docsBill),
-      0,
-    );
+    const currentTotal = progresses.reduce((total, progress) => {
+      const activity = progress.subSurveyActivity;
+      if (
+        !activity ||
+        !this.activityMatchesReportPeriod(activity, month, year, 'SPK')
+      ) {
+        return total;
+      }
+      return total + this.parseMoney(progress.docsBill);
+    }, 0);
 
-    const nextTotal = currentTotal + addAmount;
-
-    if (nextTotal > limit) {
+    if (currentTotal + addAmount > limit) {
       throw new BadRequestException(
-        `Batas honor bulan penyerahan terlampaui untuk ${u.name || 'user'}: ` +
-          `batas ${this.formatNumberID(limit)}, ` +
-          `total saat ini ${this.formatNumberID(currentTotal)}, ` +
-          `penambahan ${this.formatNumberID(addAmount)}. ` +
-          `Kegiatan: ${sub.name || '-'} (${this.formatDateId(from)} s.d. ${this.formatDateId(to)}).`,
+        `Batas honor SPK ${this.monthNameId(month)} ${year} terlampaui untuk ${u.name || 'mitra'}. ` +
+          `Batas Rp${this.formatNumberID(limit)}, honor lain Rp${this.formatNumberID(currentTotal)}, ` +
+          `sisa Rp${this.formatNumberID(limit - currentTotal)}, ` +
+          `honor yang diajukan Rp${this.formatNumberID(addAmount)}. ` +
+          `Kegiatan: ${sub.name || '-'}.`,
       );
     }
   }
@@ -2876,12 +2745,20 @@ export class SurveyActivityService {
     if (!team)
       throw new NotFoundException('SurveyActivity (tim) tidak ditemukan');
 
+    // Check before deleting associated storage objects.
+    if (await this.prisma.iki.count({ where: { teamId: id } }))
+      throw new BadRequestException(
+        'Tim masih memiliki IKI Ketua Tim. Selesaikan hubungan IKI dan kegiatan terlebih dahulu.',
+      );
     const subs = await this.prisma.subSurveyActivity.findMany({
       where: { surveyActivityId: id },
       select: { id: true },
     });
     const subIds = subs.map((s) => s.id);
     if (subIds.length > 0) {
+      await this.prisma.$transaction((tx) =>
+        this.snapshotBeforeLateEntry(tx, subIds),
+      );
       const [spjs, jls, samplePhotos] = await Promise.all([
         this.prisma.submitSPJ.findMany({
           where: { subSurveyActivityId: { in: subIds } },
@@ -2937,12 +2814,17 @@ export class SurveyActivityService {
     };
   }
 
-  async deleteSubSurveyActivity({ id }: { id: string }) {
+  async deleteSubSurveyActivity({ id }: { id: string }, actorId: string) {
     const exists = await this.prisma.subSurveyActivity.findUnique({
       where: { id },
     });
     if (!exists)
       throw new NotFoundException('SubSurveyActivity tidak ditemukan');
+    const access = await indicatorAccess(this.prisma, actorId, true);
+    access.requireTeam(exists.surveyActivityId);
+    await this.prisma.$transaction((tx) =>
+      this.snapshotBeforeLateEntry(tx, id),
+    );
 
     const [spjs, jls] = await Promise.all([
       this.prisma.submitSPJ.findMany({
@@ -3000,7 +2882,10 @@ export class SurveyActivityService {
       select: { photoPath: true },
     });
     await this.storage.removeSampleFiles(samplePhotos.map((x) => x.photoPath));
-    await this.prisma.userProgress.delete({ where: { id } });
+    await this.prisma.$transaction(async (tx) => {
+      await this.snapshotBeforeLateEntry(tx, up.subSurveyActivityId);
+      await tx.userProgress.delete({ where: { id } });
+    });
     return { success: true, message: 'Petugas sudah dihapus.' };
   }
 
@@ -3295,10 +3180,11 @@ export class SurveyActivityService {
             );
           }
 
+          await this.snapshotBeforeLateEntry(tx, subSurveyActivityId);
           let userProgressId: string | null = null;
           {
             const nextPetugasBill = this.parseMoney(docsBillPetugas);
-            await this.assertMonthlyBillLimit({
+            await this.assertMonthlyBillLimit(tx, {
               userId,
               subSurveyActivityId,
               addAmount: nextPetugasBill,
@@ -3345,7 +3231,7 @@ export class SurveyActivityService {
 
             if (!existingSup) {
               const nextSupBill = this.parseMoney(docsBillPengawas);
-              await this.assertMonthlyBillLimit({
+              await this.assertMonthlyBillLimit(tx, {
                 userId: superVisorId,
                 subSurveyActivityId,
                 addAmount: nextSupBill,
@@ -3399,18 +3285,10 @@ export class SurveyActivityService {
   }
 
   async getMitraBulananExport(year: number, month?: number) {
+    const selectedMonth = month;
     const hasMonth = typeof month === 'number' && month >= 1 && month <= 12;
-    const visibleFrom = hasMonth
-      ? new Date(year, month - 1, 1)
-      : new Date(year, 0, 1);
-    const visibleTo = hasMonth
-      ? new Date(year, month, 0, 23, 59, 59, 999)
-      : new Date(year, 11, 31, 23, 59, 59, 999);
-
-    const anchorYear = hasMonth && month === 12 ? year : year - 1;
-    const from = new Date(anchorYear, 11, 1);
-    const to = visibleTo;
-
+    const numbers = await this.documentNumbers(year);
+    const bastOnly = new Map<string, any>();
     const rows = await this.prisma.userProgress.findMany({
       where: {
         progressRole: { in: ['PETUGAS', 'PENGAWAS'] },
@@ -3418,8 +3296,8 @@ export class SurveyActivityService {
           primaryRole: 'User',
         },
         subSurveyActivity: {
-          startDate: { lte: to },
-          endDate: { gte: from },
+          startDate: { lt: new Date(year + 1, 0, 1) },
+          endDate: { gte: new Date(year - 1, 0, 1) }, // Include prior-year activities handed over this year.
         },
       },
       select: {
@@ -3466,36 +3344,6 @@ export class SurveyActivityService {
     });
 
     const dipa = 'DIPA BPS Kabupaten Muara Enim';
-    const toNumber = (v: any): number | null => {
-      if (v === null || v === undefined) return null;
-      if (typeof v === 'number') return Number.isFinite(v) ? v : null;
-      if (typeof v !== 'string') return null;
-      let s = v.trim();
-      if (!s) return null;
-      s = s.replace(/[^0-9.,-]/g, '');
-      if (!s) return null;
-
-      const lastDot = s.lastIndexOf('.');
-      const lastComma = s.lastIndexOf(',');
-      if (lastDot !== -1 && lastComma !== -1) {
-        if (lastDot > lastComma) {
-          s = s.replace(/,/g, '');
-        } else {
-          s = s.replace(/\./g, '').replace(/,/g, '.');
-        }
-      } else if (lastComma !== -1) {
-        s = s.replace(/\./g, '').replace(/,/g, '.');
-      } else {
-        const parts = s.split('.');
-        if (parts.length > 2) {
-          const dec = parts.pop();
-          s = parts.join('') + '.' + dec;
-        }
-      }
-
-      const n = Number.parseFloat(s);
-      return Number.isFinite(n) ? n : null;
-    };
 
     const out: any[] = [];
     const map = new Map<string, any>();
@@ -3515,10 +3363,34 @@ export class SurveyActivityService {
       const month = this.getActivityReportMonth(ssa, 'SPK');
       const bastYear = this.getActivityReportYear(ssa, 'BAST');
       const bastMonth = this.getActivityReportMonth(ssa, 'BAST');
+      if (bastYear === year && (!hasMonth || bastMonth === selectedMonth)) {
+        const bk = memberKey(bastMonth, r.userId);
+        if (!bastOnly.has(bk))
+          bastOnly.set(bk, {
+            userId: r.userId,
+            name: r.user.name,
+            job_name: r.user.job_name,
+            district: r.user.district?.name,
+            city: r.user.district?.city,
+            primaryRole,
+            month: bastMonth,
+            year,
+            codeOnly: true,
+            subsurveyactivity: 'BAST',
+            startDate: ssa.startDate,
+            endDate: ssa.endDate,
+            totalAssigned: 0,
+            docsBill: 0,
+            sampleType: '',
+            priceCompareUnit: '',
+            dipa,
+          });
+      }
+      if (rowYear !== year || (hasMonth && month !== selectedMonth)) continue;
       const key = `${rowYear}||${month}||${r.userId}||${r.subSurveyActivityId}`;
 
       const compare = String(ssa?.priceCompareUnit ?? 'SAMPEL');
-      const bill = toNumberLoose(r.docsBill);
+      const bill = this.parseMoney(r.docsBill);
 
       const existing = map.get(key);
       if (!existing) {
@@ -3548,7 +3420,7 @@ export class SurveyActivityService {
           priceCompareUnit: ssa?.priceCompareUnit ?? 'SAMPEL',
           unitWorkPrice: ssa?.unitWorkPrice ?? null,
           budgetCode: ssa?.budgetCode ?? null,
-          limit_bill: toNumberLoose(r.user?.limit_bill),
+          limit_bill: this.parseMoney(r.user?.limit_bill),
           primaryRole,
           chiefName: ssa?.surveyActivity?.chief?.name ?? null,
           dipa,
@@ -3576,117 +3448,37 @@ export class SurveyActivityService {
       } else {
         existing.totalAssigned += Number(r.totalAssigned ?? 0) || 0;
       }
-      existing.docsBill = toNumberLoose(existing.docsBill) + bill;
+      existing.docsBill = this.parseMoney(existing.docsBill) + bill;
 
       const end = (ssa.endDate ?? ssa.startDate).getTime();
       const curEnd = new Date(existing.endDate ?? existing.startDate).getTime();
       if (end > curEnd) existing.endDate = ssa.endDate ?? ssa.startDate;
     }
 
-    const byUserSpkMonth = new Map<string, any[]>();
-    const byVisibleUserBastMonth = new Map<string, any[]>();
+    // BAST tanpa SPK pada bulan ini hanya masuk daftar kode, tidak menambah honor.
     for (const r of out) {
-      if (r?.__blocks) delete r.__blocks;
-      const spkKey = `${r.spkYear}||${r.spkMonth}||${r.userId}`;
-      if (!byUserSpkMonth.has(spkKey)) byUserSpkMonth.set(spkKey, []);
-      byUserSpkMonth.get(spkKey)!.push(r);
-
-      const showBastOnSpkMonth =
-        Number(r.bastYear) === Number(r.spkYear) &&
-        Number(r.bastMonth) === Number(r.spkMonth);
-      if (showBastOnSpkMonth) {
-        if (!byVisibleUserBastMonth.has(spkKey)) {
-          byVisibleUserBastMonth.set(spkKey, []);
-        }
-        byVisibleUserBastMonth.get(spkKey)!.push(r);
-      }
+      delete r.__blocks;
+      bastOnly.delete(memberKey(r.month, r.userId));
     }
-
-    const buildOrderedDocMonths = (map: Map<string, any[]>) =>
-      Array.from(map.entries())
-        .map(([key, list]) => {
-          const first = list[0] ?? {};
-          return {
-            key,
-            year: Number(String(key).split('||')[0] ?? 0),
-            month: Number(String(key).split('||')[1] ?? 0),
-            userId: String(first.userId ?? ''),
-            name: String(first.name ?? ''),
-          };
-        })
-        .sort((a, b) => {
-          const aTime = a.year * 100 + a.month;
-          const bTime = b.year * 100 + b.month;
-          if (aTime !== bTime) return aTime - bTime;
-          const nameCompare = a.name.localeCompare(b.name, 'id', {
-            sensitivity: 'base',
-          });
-          if (nameCompare !== 0) return nameCompare;
-          return a.userId.localeCompare(b.userId);
-        });
-
-    buildOrderedDocMonths(byUserSpkMonth).forEach((item, idx) => {
-      const code = `B-${String(idx + 1).padStart(3, '0')}`;
-      const list = byUserSpkMonth.get(item.key) ?? [];
-      for (const r of list) {
-        r.spkCode = code;
-        r.spkNumber = this.buildMonthlyDocNumberFromCode(
-          code,
-          'SPK',
-          Number(r.spkMonth),
-          Number(r.spkYear),
-        );
-      }
-    });
-
-    buildOrderedDocMonths(byVisibleUserBastMonth).forEach((item, idx) => {
-      const code = `B-${String(idx + 1).padStart(3, '0')}`;
-      const list = byVisibleUserBastMonth.get(item.key) ?? [];
-      for (const r of list) {
-        r.bastCode = code;
-        r.bastNumber = this.buildMonthlyDocNumberFromCode(
-          code,
-          'BAST',
-          Number(r.bastMonth),
-          Number(r.bastYear),
-        );
-      }
-    });
-
-    const visibleOut = out
-      .filter((r) => {
-        const spkYear = Number(r.spkYear);
-        const spkMonth = Number(r.spkMonth);
-        return spkYear === year && (!hasMonth || spkMonth === month);
-      })
-      .map((r) => {
-        const bastYear = Number(r.bastYear);
-        const bastMonth = Number(r.bastMonth);
-        const showBast =
-          bastYear === year && (!hasMonth || bastMonth === month);
-
-        return {
-          ...r,
-          year: Number(r.spkYear),
-          month: Number(r.spkMonth),
-          bastCode: showBast ? r.bastCode : null,
-          bastNumber: showBast ? r.bastNumber : null,
-        };
-      });
-
-    visibleOut.sort((a, b) => {
-      if (a.month !== b.month) return a.month - b.month;
-      const an = String(a.name ?? '');
-      const bn = String(b.name ?? '');
-      const nameCompare = an.localeCompare(bn, 'id', { sensitivity: 'base' });
-      if (nameCompare !== 0) return nameCompare;
-      return String(a.subsurveyactivity ?? '').localeCompare(
-        String(b.subsurveyactivity ?? ''),
-        'id',
-      );
-    });
-
-    return visibleOut;
+    out.push(...bastOnly.values());
+    for (const r of out) {
+      const n = numbers(r.userId, r.month);
+      r.spkCode = r.codeOnly ? null : n.spkCode || null;
+      r.bastCode = n.bastCode || null;
+      r.spkNumber = r.codeOnly ? null : n.nomorSPK || null;
+      r.bastNumber = n.nomorBAST || null;
+    }
+    return out.sort(
+      (a, b) =>
+        a.month - b.month ||
+        Number(!!a.codeOnly) - Number(!!b.codeOnly) ||
+        String(a.spkCode || a.bastCode).localeCompare(
+          String(b.spkCode || b.bastCode),
+          'id',
+          { numeric: true },
+        ) ||
+        a.startDate.getTime() - b.startDate.getTime(),
+    );
   }
 
   async exportUserSamplePhotos(
@@ -3792,16 +3584,6 @@ export class SurveyActivityService {
     };
   }
 
-  private monthRange(month: number, year: number) {
-    if (month < 1 || month > 12) {
-      throw new BadRequestException('month harus 1-12');
-    }
-    const from = new Date(year, month - 1, 1);
-    const to = new Date(year, month, 0);
-    to.setHours(23, 59, 59, 999);
-    return { from, to };
-  }
-
   private normalizeMonthOrNull(value: any): number | null {
     const month = Number(value ?? 0);
     return Number.isInteger(month) && month >= 1 && month <= 12 ? month : null;
@@ -3851,6 +3633,14 @@ export class SurveyActivityService {
       if (hm >= firstMonth && hm <= lastMonth) return y;
     }
 
+    // A December activity may finish before its explicit January handover.
+    if (
+      docType === 'BAST' &&
+      activity.bastHandoverMonth === hm &&
+      hm < start.getMonth() + 1
+    ) {
+      return start.getFullYear() + 1;
+    }
     return start.getFullYear();
   }
 
@@ -3887,23 +3677,6 @@ export class SurveyActivityService {
       this.activityMatchesReportPeriod(activity, month, year, 'SPK') ||
       this.activityMatchesReportPeriod(activity, month, year, 'BAST')
     );
-  }
-
-  private isMonthlyDocPeriodClosed(
-    activity: {
-      startDate: Date;
-      endDate?: Date | null;
-      handoverMonth?: number | null;
-      spkHandoverMonth?: number | null;
-      bastHandoverMonth?: number | null;
-    },
-    docType: 'SPK' | 'BAST',
-    today = new Date(),
-  ) {
-    const reportYear = this.getActivityReportYear(activity, docType);
-    const reportMonth = this.getActivityReportMonth(activity, docType);
-    const periodEnd = new Date(reportYear, reportMonth, 0, 23, 59, 59, 999);
-    return periodEnd.getTime() <= today.getTime();
   }
 
   private async getMonthlyBastPeriodForUser(
@@ -3978,6 +3751,10 @@ export class SurveyActivityService {
     s = s.replace(/-/g, '');
 
     if (!s) return 0;
+    // Nilai rupiah bisa berupa angka mentah atau berformat ribuan.
+    if (/^\d{1,3}(?:\.\d{3})+$/.test(s) || /^\d{1,3}(?:,\d{3})+$/.test(s)) {
+      s = s.replace(/[.,]/g, '');
+    }
 
     const lastDot = s.lastIndexOf('.');
     const lastComma = s.lastIndexOf(',');
@@ -4022,7 +3799,8 @@ export class SurveyActivityService {
       },
     });
 
-    const yearStart = new Date(year, 0, 1);
+    // An activity may have ended last year and have a BAST in this one.
+    const yearStart = new Date(year - 1, 0, 1);
     const yearEnd = new Date(year, 11, 31, 23, 59, 59, 999);
 
     const progresses = await this.prisma.userProgress.findMany({
@@ -4091,7 +3869,13 @@ export class SurveyActivityService {
       const ssaId = x.subSurveyActivityId;
       if (!ssaId) continue;
       if (!x.subSurveyActivity) continue;
-      if (!this.activityMatchesAnyMonthlyDocPeriod(x.subSurveyActivity, month, year)) {
+      if (
+        !this.activityMatchesAnyMonthlyDocPeriod(
+          x.subSurveyActivity,
+          month,
+          year,
+        )
+      ) {
         continue;
       }
       supervisedDocsBySSA.set(
@@ -4120,7 +3904,9 @@ export class SurveyActivityService {
       }
     >();
 
+    // Check the server clock in WIB on every preview and again at generation.
     const today = new Date();
+    const periodClosed = month <= closedThrough(year, today);
 
     for (const p of progresses) {
       const ssa = p.subSurveyActivity;
@@ -4134,9 +3920,12 @@ export class SurveyActivityService {
       const isSpkPeriod = spkYear === year && spkMonth === month;
       const isBastPeriod = bastYear === year && bastMonth === month;
 
-      const spkEligible =
-        isSpkPeriod && this.isMonthlyDocPeriodClosed(ssa, 'SPK', today);
-      const bastEligible = isBastPeriod && new Date(ssa.endDate).getTime() <= today.getTime();
+      const spkEligible = isSpkPeriod && periodClosed;
+      const bastEligible =
+        isBastPeriod &&
+        periodClosed &&
+        ssa.endDate != null &&
+        new Date(ssa.endDate).getTime() <= today.getTime();
 
       const key = ssa.id;
       const docs =
@@ -4167,7 +3956,7 @@ export class SurveyActivityService {
           bastYear,
           spkEligible,
           bastEligible,
-       });
+        });
       } else {
         existing.totalDocs += docs;
         existing.totalHonor += honor;
@@ -4187,7 +3976,7 @@ export class SurveyActivityService {
     const rows = Array.from(map.values()).map((x) => {
       const unitCost =
         x.totalDocs > 0 ? Number((x.totalHonor / x.totalDocs).toFixed(2)) : 0;
-        const eligible = Boolean(x.spkEligible || x.bastEligible);
+      const eligible = Boolean(x.spkEligible || x.bastEligible);
 
       return {
         ...x,
@@ -4245,119 +4034,6 @@ export class SurveyActivityService {
     });
     doc.render(data);
     return doc.getZip().generate({ type: 'nodebuffer' }) as Buffer;
-  }
-
-  private async sheetToDocxBuffer(sheet: XLSX.WorkSheet, title?: string) {
-    const startRow = 0;
-    const endRow = XLSX.utils.decode_range(sheet['!ref'] || 'A1:H1').e.r;
-
-    const startCol = 0;
-    const endCol = 7;
-
-    const rows: TableRow[] = [];
-
-    for (let r = startRow; r <= endRow; r++) {
-      const cells: TableCell[] = [];
-      let hasAny = false;
-
-      for (let c = startCol; c <= endCol; c++) {
-        const addr = XLSX.utils.encode_cell({ r, c });
-        const cell = sheet[addr];
-        const text = cell ? String(cell.v ?? '') : '';
-        if (text.trim() !== '') hasAny = true;
-
-        cells.push(
-          new TableCell({
-            children: [new Paragraph(text)],
-          }),
-        );
-      }
-
-      if (!hasAny) continue;
-      rows.push(new TableRow({ children: cells }));
-    }
-
-    const doc = new Document({
-      sections: [
-        {
-          children: [
-            ...(title ? [new Paragraph({ text: title })] : []),
-            new Table({
-              width: { size: 100, type: WidthType.PERCENTAGE },
-              rows,
-            }),
-          ],
-        },
-      ],
-    });
-
-    return Packer.toBuffer(doc);
-  }
-
-  private fillLampiranWorkbook(
-    templateRelPath: string,
-    rows: Array<{
-      no: number;
-      activityName: string;
-      startDate: Date;
-      endDate: Date;
-      totalDocs: number;
-      unitCost: number;
-      totalCost: number;
-      budgetCode?: string | null;
-    }>,
-    docType: 'SPK' | 'BAST',
-  ) {
-    const p = this.resolveTemplatePath(templateRelPath);
-    const wb = XLSX.readFile(p);
-
-    const sheetName = wb.SheetNames[0];
-    const ws = wb.Sheets[sheetName];
-
-    const startRow = 10;
-
-    for (let i = 0; i < rows.length; i++) {
-      const r = startRow + i;
-      const item = rows[i];
-
-      // Default mapping:
-      // A: No
-      // B: Uraian
-      // C: Jangka waktu / Tanggal selesai
-      // D: Volume
-      // E: Satuan
-      // F: Harga satuan (SPK)
-      // G: Nilai (SPK)
-      // H: Beban anggaran
-      XLSX.utils.sheet_add_aoa(
-        ws,
-        [
-          [
-            item.no,
-            item.activityName,
-            docType === 'BAST'
-              ? item.endDate.toISOString().slice(0, 10)
-              : `${item.startDate.toISOString().slice(0, 10)} s.d. ${item.endDate.toISOString().slice(0, 10)}`,
-            item.totalDocs,
-            'Dokumen',
-            docType === 'SPK' ? item.unitCost : '',
-            docType === 'SPK' ? item.totalCost : '',
-            item.budgetCode ?? '',
-          ],
-        ],
-        { origin: { r, c: 0 } },
-      );
-    }
-
-    return { wb, ws };
-  }
-
-  private async mergeDocxBuffers(buffers: Buffer[]) {
-    return new Promise<Buffer>((resolve, reject) => {
-      const merger = new DocxMerger({}, buffers);
-      merger.save('nodebuffer', (data: Buffer) => resolve(data));
-      merger.on('error', (err: any) => reject(err));
-    });
   }
 
   private async uploadAdminDoc(buffer: Buffer, filename: string) {
@@ -4465,30 +4141,34 @@ export class SurveyActivityService {
       null;
 
     try {
-      [spk, bast] = await Promise.all([
-        this.uploadMonthlyStaffDoc(built.spkBuffer, built.spkFileName),
-        this.uploadMonthlyStaffDoc(built.bastBuffer, built.bastFileName),
-      ]);
-
-      await this.prisma.tempDoc.createMany({
-        data: [
-          {
-            bucket: spk.bucket,
-            path: spk.objectPath,
-            kind: 'SPK',
-            userId: input.userId,
-            expiresAt: spk.expiresAt,
-          },
-          {
-            bucket: bast.bucket,
-            path: bast.objectPath,
-            kind: 'BAST',
-            userId: input.userId,
-            expiresAt: bast.expiresAt,
-          },
-        ],
-      });
-
+      if (built.spkBuffer)
+        spk = await this.uploadMonthlyStaffDoc(
+          built.spkBuffer,
+          built.spkFileName,
+        );
+      if (built.bastBuffer)
+        bast = await this.uploadMonthlyStaffDoc(
+          built.bastBuffer,
+          built.bastFileName,
+        );
+      const data: Prisma.TempDocCreateManyInput[] = [];
+      if (spk)
+        data.push({
+          bucket: spk.bucket,
+          path: spk.objectPath,
+          kind: 'SPK' as const,
+          userId: input.userId,
+          expiresAt: spk.expiresAt,
+        });
+      if (bast)
+        data.push({
+          bucket: bast.bucket,
+          path: bast.objectPath,
+          kind: 'BAST' as const,
+          userId: input.userId,
+          expiresAt: bast.expiresAt,
+        });
+      await this.prisma.tempDoc.createMany({ data });
       await this.upsertMonthlyAdminDocRecap({
         userId: input.userId,
         year: input.year,
@@ -4513,11 +4193,19 @@ export class SurveyActivityService {
     }
 
     return {
-      spkUrl: spk.signedUrl,
-      bastUrl: bast.signedUrl,
+      spkExcel: built.spkExcel && {
+        filename: built.spkExcel.filename,
+        base64: built.spkExcel.buffer.toString('base64'),
+      },
+      bastExcel: built.bastExcel && {
+        filename: built.bastExcel.filename,
+        base64: built.bastExcel.buffer.toString('base64'),
+      },
+      spkUrl: spk?.signedUrl ?? '',
+      bastUrl: bast?.signedUrl ?? '',
       nomorSPK: built.nomorSPK,
       nomorBAST: built.nomorBAST,
-      expiresAt: spk.expiresAt,
+      expiresAt: (spk ?? bast)!.expiresAt,
     };
   }
 
@@ -4574,7 +4262,7 @@ export class SurveyActivityService {
           ((r as any).includedSPK ?? (r as any).included ?? false) === true &&
           Boolean(base.spkEligible);
         const includeBAST =
-         ((r as any).includedBAST ?? (r as any).included ?? false) === true &&
+          ((r as any).includedBAST ?? (r as any).included ?? false) === true &&
           Boolean(base.bastEligible);
 
         if (!includeSPK && !includeBAST) return null;
@@ -4630,50 +4318,29 @@ export class SurveyActivityService {
       Math.max(...eligibleRows.map((r) => r.endDate.getTime())),
     );
 
-    const spkNumber = String(input.nomorSPK ?? '').trim();
-    const bastNumber = String(input.nomorBAST ?? '').trim();
-    const [spkFormat, bastFormat] = await Promise.all([
-      this.getSettingString(
-        this.MONTHLY_DOC_SPK_FORMAT_KEY,
-        this.DEFAULT_SPK_FORMAT,
-      ),
-      this.getSettingString(
-        this.MONTHLY_DOC_BAST_FORMAT_KEY,
-        this.DEFAULT_BAST_FORMAT,
-      ),
-    ]);
-
-    let nomorSPK = spkNumber;
-    if (!nomorSPK && spkEligibleRows.length > 0) {
-      const spkCode = await this.getMonthlyStaffDocCode({
-        userId: input.userId,
-        year: input.year,
-        month: input.month,
-        docType: 'SPK',
-      });
-      nomorSPK = this.buildMonthlyDocNumberFromCode(
-        spkCode,
-        'SPK',
-        input.month,
-        input.year,
-        spkFormat,
+    const numbers = await this.documentNumbers(input.year, {
+      userId: input.userId,
+      SPK: spkEligibleRows.length ? input.month : 0,
+      BAST: bastEligibleRows.length ? input.month : 0,
+    });
+    const assigned = numbers(input.userId, input.month);
+    const nomorSPK = spkEligibleRows.length ? assigned.nomorSPK : '';
+    const nomorBAST = bastEligibleRows.length ? assigned.nomorBAST : '';
+    if (
+      (spkEligibleRows.length && !nomorSPK) ||
+      (bastEligibleRows.length && !nomorBAST)
+    ) {
+      throw new BadRequestException(
+        'Nomor dokumen tidak tersedia. Muat ulang data mitra.',
       );
     }
-    let nomorBAST = bastNumber;
-    if (!nomorBAST && bastEligibleRows.length > 0) {
-      const bastCode = await this.getMonthlyStaffDocCode({
-        userId: input.userId,
-        year: input.year,
-        month: input.month,
-        docType: 'BAST',
-      });
-      nomorBAST = this.buildMonthlyDocNumberFromCode(
-        bastCode,
-        'BAST',
-        input.month,
-        input.year,
-        bastFormat,
-      );
+    const spkReferences = new Set<string>();
+    const years = new Map([[input.year, numbers]]);
+    for (const row of bastEligibleRows) {
+      if (!years.has(row.spkYear))
+        years.set(row.spkYear, await this.documentNumbers(row.spkYear));
+      const ref = years.get(row.spkYear)!(input.userId, row.spkMonth).nomorSPK;
+      if (ref) spkReferences.add(ref);
     }
 
     const hariSpk = this.dayNameId(input.spkDocDate);
@@ -4689,7 +4356,6 @@ export class SurveyActivityService {
     const tanggalFormatBast = this.formatDateLongId(input.bastDocDate);
     const tanggalBast = input.bastDocDate.getDate();
     const tanggalTerbilangBast = this.terbilang(tanggalBast);
-    const tahunTerbilang = this.terbilang(input.year);
 
     const tanggalMulai = minStart.getDate();
     const tanggalSelesai = maxEnd.getDate();
@@ -4702,7 +4368,10 @@ export class SurveyActivityService {
       0,
     );
 
-    if (spkEligibleRows.length > 0 && (!Number.isFinite(grandTotal) || grandTotal <= 0)) {
+    if (
+      spkEligibleRows.length > 0 &&
+      (!Number.isFinite(grandTotal) || grandTotal <= 0)
+    ) {
       throw new BadRequestException(
         'Total honor SPK tidak valid. Pastikan jumlah satuan dan honor satuan sudah benar.',
       );
@@ -4753,7 +4422,6 @@ export class SurveyActivityService {
       pekerjaanPetugas,
       desaTinggalPetugas,
       tahun: String(input.year),
-      tahunTerbilang,
       bulanPeriode,
       bulanPeriodeCaps,
       tanggalMulai,
@@ -4766,6 +4434,7 @@ export class SurveyActivityService {
     const commonSpk = {
       ...commonBase,
       hariDokumen: hariSpk,
+      tahunTerbilang: this.terbilang(input.spkDocDate.getFullYear()),
       tanggal: tanggalSpk,
       tanggalTerbilang: tanggalTerbilangSpk,
       bulan: namaBulanSpk,
@@ -4776,6 +4445,7 @@ export class SurveyActivityService {
     const commonBast = {
       ...commonBase,
       hariDokumen: hariBast,
+      tahunTerbilang: this.terbilang(input.bastDocDate.getFullYear()),
       tanggal: tanggalBast,
       tanggalTerbilang: tanggalTerbilangBast,
       bulan: namaBulanBast,
@@ -4786,23 +4456,27 @@ export class SurveyActivityService {
     const spkTemplateRel = path.join('bast-spk', 'template-spk.docx');
     const bastTemplateRel = path.join('bast-spk', 'template-bast.docx');
 
-    const spkBuffer = this.renderDocxTemplate(spkTemplateRel, {
-      ...commonSpk,
-      nomorLampiran: nomorSPK,
-      nomorSPK,
-      honorTotalAll,
-      honorTotalAllTerbilang,
-      honorTerbilang,
-      rows: rowsSpk,
-    });
+    const spkBuffer = nomorSPK
+      ? this.renderDocxTemplate(spkTemplateRel, {
+          ...commonSpk,
+          nomorLampiran: nomorSPK,
+          nomorSPK,
+          honorTotalAll,
+          honorTotalAllTerbilang,
+          honorTerbilang,
+          rows: rowsSpk,
+        })
+      : null;
 
-    const bastBuffer = this.renderDocxTemplate(bastTemplateRel, {
-      ...commonBast,
-      nomorSPK,
-      nomorBAST,
-      nomorDokBAST: nomorBAST,
-      rows: rowsBast,
-    });
+    const bastBuffer = nomorBAST
+      ? this.renderDocxTemplate(bastTemplateRel, {
+          ...commonBast,
+          nomorSPK: Array.from(spkReferences).join(', '),
+          nomorBAST,
+          nomorDokBAST: nomorBAST,
+          rows: rowsBast,
+        })
+      : null;
 
     const safeName = (s: string) => String(s || '').replace(/[^\w.\-]+/g, '_');
     const spkFileName = safeName(
@@ -4812,7 +4486,51 @@ export class SurveyActivityService {
       `BAST-${petugasName}-${String(input.month).padStart(2, '0')}-${input.year}.docx`,
     );
 
+    // Render from the same filtered rows and assigned numbers as Word.
+    const template = (kind: string) =>
+      fs.readFileSync(
+        this.resolveTemplatePath(
+          path.join('bast-spk', 'lampiran-' + kind + '.xlsx'),
+        ),
+      );
+    const filename = (word: string) =>
+      'Lampiran-' + word.replace(/\.docx$/, '.xlsx');
+    const spkExcel = nomorSPK
+      ? {
+          filename: filename(spkFileName),
+          buffer: renderMonthlyAttachment(template('spk'), {
+            kind: 'SPK',
+            name: petugasName,
+            year: input.year,
+            date: tanggalFormatSpk,
+            number: nomorSPK,
+            total: grandTotal,
+            words: honorTerbilang,
+            rows: rowsSpk.map((row, i) => ({
+              ...row,
+              unitCost: spkEligibleRows[i].unitCost,
+              totalCost: spkEligibleRows[i].totalCost,
+            })),
+          }),
+        }
+      : null;
+    const bastExcel = nomorBAST
+      ? {
+          filename: filename(bastFileName),
+          buffer: renderMonthlyAttachment(template('bast'), {
+            kind: 'BAST',
+            name: petugasName,
+            year: input.year,
+            date: tanggalFormatBast,
+            number: nomorBAST,
+            rows: rowsBast,
+          }),
+        }
+      : null;
+
     return {
+      spkExcel,
+      bastExcel,
       spkBuffer,
       bastBuffer,
       spkFileName,
@@ -4860,7 +4578,13 @@ export class SurveyActivityService {
       bastDocDate: input.bastDocDate,
       pekerjaanPetugas: input.pekerjaanPetugas,
       desaTinggalPetugas: input.desaTinggalPetugas,
-      rows: input.rows,
+      rows: input.rows.map((row) => ({
+        ...row,
+        includedSPK:
+          docType === 'SPK' && (row.includedSPK ?? row.included ?? false),
+        includedBAST:
+          docType === 'BAST' && (row.includedBAST ?? row.included ?? false),
+      })),
     });
     return docType === 'BAST' ? out.bastUrl : out.spkUrl;
   }
@@ -4924,8 +4648,8 @@ export class SurveyActivityService {
         ppkUserId: input.ppkUserId ?? null,
         ppkName,
         ppkNip,
-        spkNumber: input.nomorSPK ?? null,
-        bastNumber: input.nomorBAST ?? null,
+        spkNumber: input.nomorSPK || undefined,
+        bastNumber: input.nomorBAST || undefined,
       },
     });
 

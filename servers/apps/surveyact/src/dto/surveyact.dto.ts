@@ -125,6 +125,9 @@ export class CreateSampleTypeDTO {
 @InputType()
 export class CreateSubSurveyActivityDTO {
   @Field()
+  ikiId!: string;
+
+  @Field()
   name!: string;
 
   @Field()
@@ -170,6 +173,9 @@ export class CreateSubSurveyActivityDTO {
 
 @InputType()
 export class UpdateSubSurveyActivityDTO {
+  @Field()
+  ikiId!: string;
+
   @Field()
   name!: string;
 

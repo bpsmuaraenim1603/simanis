@@ -20,6 +20,8 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { TEAM_IKI, type IkiOption } from "@/src/graphql/actions/indicators";
 import useUser from "@/src/hooks/useUser";
 import { GET_ALL_USERS } from "@/src/graphql/actions/find-allusers.action";
 import { GET_ALL_SURVEY_ACTIVITIES } from "@/src/graphql/actions/find-allsurveyact.action";
@@ -63,6 +65,7 @@ type SurveyActivity = {
   chief?: { id: string; name: string };
 };
 type SubSurveyActivity = {
+  ikiId?: string | null;
   id: string;
   name: string;
   slug: string;
@@ -244,6 +247,34 @@ function Pager({
   );
 }
 
+function ActivityIndicator({ item, loading, error }: { item?: IkiOption; loading: boolean; error: boolean }) {
+  if (loading) return <>Memuat…</>;
+  if (error) return <span className="text-red-700">Gagal memuat IKI</span>;
+  if (!item) return <span className="text-amber-700">Belum terhubung</span>;
+  return <><div className="font-semibold text-blue-800" title={item.ikuName}>{item.code} · {item.year}</div>{item.name}</>;
+}
+
+const monthOptions = [
+  "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+  "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+].map((label, i) => ({ label, value: String(i + 1) }));
+
+// Data lama memakai satu bulan penyerahan. BAST kosong selalu mengikuti SPK.
+function handoverFields(k: Partial<SubSurveyActivity>) {
+  return {
+    handoverMonth: null,
+    spkHandoverMonth: k.spkHandoverMonth ?? k.handoverMonth ?? null,
+    bastHandoverMonth: k.bastHandoverMonth ?? null,
+  };
+}
+
+function handoverLabel(k: Partial<SubSurveyActivity>, kind: "SPK" | "BAST") {
+  const { spkHandoverMonth, bastHandoverMonth } = handoverFields(k);
+  const spk = spkHandoverMonth ?? Number(k.startDate?.slice(5, 7));
+  const month = kind === "BAST" ? bastHandoverMonth ?? spk : spk;
+  return monthOptions[month - 1]?.label ?? "—";
+}
+
 export default function Admin() {
   const router = useRouter();
   const { user } = useUser();
@@ -251,8 +282,10 @@ export default function Admin() {
     user?.primaryRole === "Keuangan" ||
     (user?.roles ?? []).includes("Keuangan");
 
-  const isAdmin = user?.primaryRole === "Admin";
-  const isSuperAdmin = (user?.roles ?? []).includes("SuperAdmin");
+  const manager = [user?.primaryRole, ...(user?.roles ?? [])].some(
+    (role) => role === "Admin" || role === "Superadmin"
+  );
+  const chiefOnly = !manager && !isKeuangan;
 
   const [statusModalOpen, setStatusModalOpen] = useState(false);
   const [pickedStatus, setPickedStatus] = useState<{
@@ -291,7 +324,9 @@ export default function Admin() {
   const { data: villageData } = useQuery(GET_ALL_OF_VILLAGE);
 
   const users: User[] = (usersData?.getUsers ?? []) as any[];
-  const tims: SurveyActivity[] = (timData?.allSurveyActivities ?? []) as any[];
+  const tims: SurveyActivity[] = (timData?.allSurveyActivities ?? []).filter(
+    (team: SurveyActivity) => !chiefOnly || team.chiefId === user?.id
+  );
   const districts: District[] = (districtData?.allDistricts ?? []) as any[];
   const villages: Village[] = (villageData?.allVillages ?? []) as any[];
 
@@ -490,6 +525,21 @@ export default function Admin() {
     priceCompareUnit: "SAMPEL",
     activityType: "",
   });
+  const { data: ikiData, loading: ikiLoading, error: ikiError, refetch: refetchIki } = useQuery<{teamIndicatorOptions: IkiOption[]}>(TEAM_IKI, {
+    variables: { teamId: selectedTimId },
+    skip: !selectedTimId,
+    fetchPolicy: "network-only",
+  });
+  useEffect(() => {
+    if (!kegiatanModalOpen || !selectedTimId) return;
+    const refresh = () => { void refetchIki().catch(() => undefined); };
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [kegiatanModalOpen, selectedTimId, refetchIki]);
+  const ikiList = ikiData?.teamIndicatorOptions ?? [];
+  const draftYear = Number(kegiatanDraft.startDate?.slice(0, 4));
+  const availableIki = ikiList.filter((i) => i.year === draftYear);
+  const chosenIki = availableIki.find((i) => i.id === kegiatanDraft.ikiId);
   const [draftSampleCount, setDraftSampleCount] = useState<number | null>(null);
   const [activeBlockOldSampleCount, setActiveBlockOldSampleCount] = useState(0);
 
@@ -581,6 +631,7 @@ export default function Admin() {
     setKegiatanModalMode("edit");
     setKegiatanDraft({
       ...k,
+      ...handoverFields(k),
       startDate: k.startDate?.slice(0, 10),
       endDate: k.endDate?.slice(0, 10),
     });
@@ -594,16 +645,8 @@ export default function Admin() {
     );
     const startDate = String(kegiatanDraft.startDate ?? "");
     const endDate = String(kegiatanDraft.endDate ?? "");
-    const spkHandoverMonthRaw =
-      kegiatanDraft.spkHandoverMonth ?? kegiatanDraft.handoverMonth;
-    const bastHandoverMonthRaw =
-      kegiatanDraft.bastHandoverMonth ?? kegiatanDraft.handoverMonth;
-    const spkHandoverMonth = spkHandoverMonthRaw
-      ? Number(spkHandoverMonthRaw)
-      : null;
-    const bastHandoverMonth = bastHandoverMonthRaw
-      ? Number(bastHandoverMonthRaw)
-      : null;
+    if (!chosenIki) return toast.error("Pilih IKI Ketua Tim sesuai tahun mulai kegiatan.");
+    const { spkHandoverMonth, bastHandoverMonth } = handoverFields(kegiatanDraft);
     const targetSample = Number(kegiatanDraft.targetSample ?? 0);
     const sampleType = String(kegiatanDraft.sampleType ?? "").trim();
     const priceCompareUnit = String(
@@ -633,6 +676,7 @@ export default function Admin() {
               name,
               slug,
               surveyActivityId: selectedTimId,
+              ikiId: chosenIki.id,
               startDate: new Date(startDate),
               endDate: new Date(endDate),
               handoverMonth: null,
@@ -667,6 +711,7 @@ export default function Admin() {
               name,
               slug,
               surveyActivityId: selectedTimId,
+              ikiId: chosenIki.id,
               startDate: new Date(startDate),
               endDate: new Date(endDate),
               handoverMonth: null,
@@ -735,6 +780,7 @@ export default function Admin() {
   }
 
   async function handleCopyKegiatan(k: SubSurveyActivity) {
+    if (!k.ikiId) return toast.error("Lengkapi IKI kegiatan sebelum menyalin.");
     const suffix = Date.now().toString(36).slice(-4);
     const name = `${k.name} (Copy)`;
     const slug = `${formatSlug(k.slug)}-copy-${suffix}`;
@@ -745,9 +791,12 @@ export default function Admin() {
             name,
             slug,
             surveyActivityId: k.surveyActivityId,
+            ikiId: k.ikiId,
+            unitWorkPrice: k.unitWorkPrice,
+            budgetCode: k.budgetCode,
             startDate: new Date(k.startDate),
             endDate: new Date(k.endDate),
-            handoverMonth: k.handoverMonth ?? null,
+            ...handoverFields(k),
             targetSample: Number(k.targetSample ?? 0),
             sampleType: k.sampleType,
             activityType: k.activityType,
@@ -1525,11 +1574,12 @@ export default function Admin() {
   // =========================
   // UI
   // =========================
+  const activeTab = chiefOnly ? "kegiatan" : tab;
   const tabBtn = (k: TabKey, label: string) => (
     <button
       type="button"
       onClick={() => setTabPersist(k)}
-      className={`px-4 py-2 rounded-lg text-sm font-semibold ${tab === k ? "bg-blue-600 text-white" : "bg-gray-100 text-gray-800 hover:bg-gray-200"}`}
+      className={`px-4 py-2 rounded-lg text-sm font-semibold ${activeTab === k ? "bg-blue-600 text-white" : "bg-gray-100 text-gray-800 hover:bg-gray-200"}`}
     >
       {label}
     </button>
@@ -1540,14 +1590,14 @@ export default function Admin() {
       <div className="bg-orange-50 rounded-lg p-3 md:p-4 font-bold text-lg md:text-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 shadow-md">
         <span>Admin</span>
         <div className="flex gap-2">
-          {tabBtn("tim", "Tim")}
+          {!chiefOnly && tabBtn("tim", "Tim")}
           {tabBtn("kegiatan", "Kegiatan")}
-          {tabBtn("petugas", "Petugas")}
+          {!chiefOnly && tabBtn("petugas", "Petugas")}
         </div>
       </div>
 
       {/* ================= TIM ================= */}
-      {tab === "tim" && (
+      {activeTab === "tim" && (
         <div className="bg-white rounded-lg p-4 shadow-md space-y-3">
           <div className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2 w-full">
@@ -1695,7 +1745,7 @@ export default function Admin() {
       )}
 
       {/* ================= KEGIATAN ================= */}
-      {tab === "kegiatan" && (
+      {activeTab === "kegiatan" && (
         <div className="bg-white rounded-lg p-4 shadow-md space-y-3">
           <div className="py-4 space-y-2 w-full">
             <div className="flex justify-between space-x-2 w-full">
@@ -1739,6 +1789,7 @@ export default function Admin() {
                   <th className="py-2 px-3 sticky top-0 bg-gray-50 z-10 font-semibold text-gray-700">
                     Nama Kegiatan
                   </th>
+                  <th className="py-2 px-3 sticky top-0 bg-gray-50 z-10 font-semibold text-gray-700">IKU dan IKI Ketua Tim</th>
                   <th className="py-2 px-3 w-32 sticky top-0 bg-gray-50 z-10 font-semibold text-gray-700">
                     Status
                   </th>
@@ -1757,6 +1808,9 @@ export default function Admin() {
                     className="text-left border-b hover:bg-gray-50"
                   >
                     <td className="py-2 px-3">{k.name}</td>
+                    <td className="py-2 px-3 min-w-48 max-w-sm">
+                      <ActivityIndicator item={ikiList.find((i) => i.id === k.ikiId)} loading={ikiLoading} error={!!ikiError}/>
+                    </td>
                     <td className="py-2 px-3">
                       {isKeuangan ? (
                         <IconButton
@@ -1781,23 +1835,10 @@ export default function Admin() {
                       )}
                     </td>
                     <td className="py-2 px-3">
-                      {(k.spkHandoverMonth ?? k.handoverMonth)
-                        ? new Date(
-                            2026,
-                            Number(k.spkHandoverMonth ?? k.handoverMonth) - 1,
-                            1,
-                          ).toLocaleString("id-ID", { month: "long" })
-                        : "Ikut bulan mulai"}
+                      SPK: {handoverLabel(k, "SPK")}
                       <div className="text-xs text-gray-500">
-                        BAST:{" "}
-                        {(k.bastHandoverMonth ?? k.handoverMonth)
-                          ? new Date(
-                              2026,
-                              Number(k.bastHandoverMonth ?? k.handoverMonth) -
-                                1,
-                              1,
-                            ).toLocaleString("id-ID", { month: "long" })
-                          : "Ikut bulan mulai"}
+                        BAST: {handoverLabel(k, "BAST")}
+                        {k.bastHandoverMonth == null && " (ikut SPK)"}
                       </div>
                     </td>
                     <td className="py-2 px-3">
@@ -1841,7 +1882,7 @@ export default function Admin() {
 
           {kegiatanModalOpen && (
             <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-3 z-50">
-              <div className="bg-white w-full max-w-2xl rounded-lg p-4 space-y-3">
+              <div className="bg-white w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-lg p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="font-bold">
                     {kegiatanModalMode === "add"
@@ -1921,20 +1962,27 @@ export default function Admin() {
                       }
                     />
                   </div>
+                  <div className="md:col-span-2 space-y-1">
+                    <div className="text-sm font-semibold">IKI Ketua Tim (wajib)</div>
+                    <HUComboBox
+                      value={chosenIki?.id ?? null}
+                      onValueChange={(ikiId) => setKegiatanDraft((p) => ({ ...p, ikiId }))}
+                      disabled={!draftYear || ikiLoading || !!ikiError}
+                      placeholder={draftYear ? "Cari IKI atau kode IKU" : "Isi tanggal mulai terlebih dahulu"}
+                      options={availableIki.map((i) => ({ value: i.id, label: i.name, subLabel: i.code + " · " + i.ikuName }))}
+                    />
+                    {ikiError ? <p className="text-red-700 text-xs">{ikiError.message}</p> :
+                      chosenIki ? <p className="text-xs text-blue-800">{chosenIki.code} · {chosenIki.ikuName}</p> :
+                      !!draftYear && !ikiLoading && !availableIki.length &&
+                      <p className="text-xs text-amber-800">Belum ada IKI tim ini untuk {draftYear}. {(manager || chiefOnly) &&
+                        <Link target="_blank" rel="noopener noreferrer" className="underline" href={"/indikator?tahun=" + draftYear}>Daftarkan IKI</Link>}</p>}
+                  </div>
                   <div>
                     <div className="text-sm font-semibold mb-1">
                       Bulan penyerahan SPK
                     </div>
                     <HUSelect
-                      value={
-                        (kegiatanDraft.spkHandoverMonth ??
-                        kegiatanDraft.handoverMonth)
-                          ? String(
-                              kegiatanDraft.spkHandoverMonth ??
-                                kegiatanDraft.handoverMonth,
-                            )
-                          : null
-                      }
+                      value={String(kegiatanDraft.spkHandoverMonth ?? "")}
                       onValueChange={(v) =>
                         setKegiatanDraft((p) => ({
                           ...p,
@@ -1942,18 +1990,8 @@ export default function Admin() {
                         }))
                       }
                       options={[
-                        { value: "1", label: "Januari" },
-                        { value: "2", label: "Februari" },
-                        { value: "3", label: "Maret" },
-                        { value: "4", label: "April" },
-                        { value: "5", label: "Mei" },
-                        { value: "6", label: "Juni" },
-                        { value: "7", label: "Juli" },
-                        { value: "8", label: "Agustus" },
-                        { value: "9", label: "September" },
-                        { value: "10", label: "Oktober" },
-                        { value: "11", label: "November" },
-                        { value: "12", label: "Desember" },
+                        { value: "", label: "Ikut bulan mulai" },
+                        ...monthOptions,
                       ]}
                       placeholder="Ikut bulan mulai"
                     />
@@ -1963,15 +2001,7 @@ export default function Admin() {
                       Bulan penyerahan BAST
                     </div>
                     <HUSelect
-                      value={
-                        (kegiatanDraft.bastHandoverMonth ??
-                        kegiatanDraft.handoverMonth)
-                          ? String(
-                              kegiatanDraft.bastHandoverMonth ??
-                                kegiatanDraft.handoverMonth,
-                            )
-                          : null
-                      }
+                      value={String(kegiatanDraft.bastHandoverMonth ?? "")}
                       onValueChange={(v) =>
                         setKegiatanDraft((p) => ({
                           ...p,
@@ -1979,18 +2009,8 @@ export default function Admin() {
                         }))
                       }
                       options={[
-                        { value: "1", label: "Januari" },
-                        { value: "2", label: "Februari" },
-                        { value: "3", label: "Maret" },
-                        { value: "4", label: "April" },
-                        { value: "5", label: "Mei" },
-                        { value: "6", label: "Juni" },
-                        { value: "7", label: "Juli" },
-                        { value: "8", label: "Agustus" },
-                        { value: "9", label: "September" },
-                        { value: "10", label: "Oktober" },
-                        { value: "11", label: "November" },
-                        { value: "12", label: "Desember" },
+                        { value: "", label: "Ikut bulan SPK" },
+                        ...monthOptions,
                       ]}
                       placeholder="Ikut bulan SPK"
                     />
@@ -2194,7 +2214,7 @@ export default function Admin() {
       )}
 
       {/* ================= PETUGAS ================= */}
-      {tab === "petugas" && (
+      {activeTab === "petugas" && (
         <div className="bg-white rounded-lg p-4 shadow-md space-y-3">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
             <HUSelect

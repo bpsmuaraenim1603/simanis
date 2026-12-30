@@ -68,6 +68,22 @@ function monthName(id: number) {
   return names[id - 1] ?? String(id);
 }
 
+type ExcelAttachment = { filename: string; base64: string };
+
+function downloadExcel(file: ExcelAttachment) {
+  const bytes = Uint8Array.from(atob(file.base64), (ch) => ch.charCodeAt(0));
+  const blob = new Blob([bytes], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = file.filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+
 export default function BastSpkPage() {
   const { user } = useUser();
   const canAccess = hasAnyRole(user, ["Superadmin", "Admin", "Keuangan"]);
@@ -104,6 +120,8 @@ export default function BastSpkPage() {
   const [ppkNip, setPpkNip] = useState<string>("");
   const [nomorSPK, setNomorSPK] = useState<string>("");
   const [nomorBAST, setNomorBAST] = useState<string>("");
+  const [spkExcel, setSpkExcel] = useState<ExcelAttachment | null>(null);
+  const [bastExcel, setBastExcel] = useState<ExcelAttachment | null>(null);
   const [spkUrl, setSpkUrl] = useState<string | null>(null);
   const [bastUrl, setBastUrl] = useState<string | null>(null);
   const [expiresAtInfo, setExpiresAtInfo] = useState<string>("");
@@ -145,9 +163,10 @@ export default function BastSpkPage() {
   const [generateDocs, { loading: genLoading }] = useMutation(
     GENERATE_MONTHLY_STAFF_DOCS,
     {
+      fetchPolicy: "no-cache",
       onCompleted: (res) => {
         const out = res?.generateMonthlyStaffDocs;
-        if (!out?.spkUrl || !out?.bastUrl) {
+        if (!out?.spkUrl && !out?.bastUrl) {
           return toast.error("URL dokumen tidak ditemukan.");
         }
         setNomorSPK(out?.nomorSPK ?? "");
@@ -158,9 +177,11 @@ export default function BastSpkPage() {
         } else {
           setExpiresAtInfo("");
         }
+        setSpkExcel(out.spkExcel ?? null);
+        setBastExcel(out.bastExcel ?? null);
         setSpkUrl(out?.spkUrl ?? null);
         setBastUrl(out?.bastUrl ?? null);
-        toast.success("SPK & BAST berhasil dibuat.");
+        toast.success("Dokumen berhasil dibuat.");
       },
       onError: (e) => toast.error(e.message),
     },
@@ -175,8 +196,6 @@ export default function BastSpkPage() {
         setPpkUserId("");
         setPpkName("");
         setPpkNip("");
-        setNomorSPK("");
-        setNomorBAST("");
         return;
       }
 
@@ -186,15 +205,11 @@ export default function BastSpkPage() {
       setPpkName(recap.ppkUser?.name ?? recap.ppkName ?? "");
       setPpkNip(recap.ppkUser?.nip ?? recap.ppkNip ?? "");
 
-      setNomorSPK(recap.spkNumber ?? "");
-      setNomorBAST(recap.bastNumber ?? "");
     },
     onError: () => {
       setPpkUserId("");
       setPpkName("");
       setPpkNip("");
-      setNomorSPK("");
-      setNomorBAST("");
     },
   });
 
@@ -202,13 +217,6 @@ export default function BastSpkPage() {
     GET_MONTHLY_DOC_NUMBER_SUGGESTION,
     {
       fetchPolicy: "no-cache",
-      onCompleted: (res) => {
-        const suggestion = res?.monthlyDocNumberSuggestion;
-        if (!suggestion) return;
-
-        setNomorSPK(String(suggestion.nomorSPK ?? ""));
-        setNomorBAST(String(suggestion.nomorBAST ?? ""));
-      },
     },
   );
 
@@ -252,16 +260,33 @@ export default function BastSpkPage() {
   }, [selectedUser]);
 
   useEffect(() => {
-    if (!selectedUserId) return;
+    setRows([]);
+    setNomorSPK("");
+    setNomorBAST("");
+  }, [selectedUserId, month, year]);
 
+  useEffect(() => {
     setSpkUrl(null);
     setBastUrl(null);
+    setSpkExcel(null);
+    setBastExcel(null);
     setExpiresAtInfo("");
+  }, [selectedUserId, month, year, rows, spkDocDate, bastDocDate,
+      ppkUserId, ppkName, ppkNip, petugasJobName, petugasVillageName]);
+
+  useEffect(() => {
+    if (!selectedUserId) return;
 
     loadRecap({ variables: { userId: selectedUserId, year, month } });
-    loadNumberSuggestion({
-      variables: { userId: selectedUserId, year, month },
-    });
+    let active = true;
+    loadNumberSuggestion({ variables: { userId: selectedUserId, year, month } })
+      .then(({ data }) => {
+        if (!active) return;
+        const suggestion = data?.monthlyDocNumberSuggestion;
+        setNomorSPK(suggestion?.nomorSPK ?? "");
+        setNomorBAST(suggestion?.nomorBAST ?? "");
+      }).catch(() => { /* Nomor tetap kosong bila permintaan gagal. */ });
+    return () => { active = false; };
   }, [selectedUserId, year, month, loadRecap, loadNumberSuggestion]);
 
   const onRecalcRow = (idx: number, next: Partial<EditableRow>) => {
@@ -289,7 +314,7 @@ export default function BastSpkPage() {
   }
 
   return (
-    <div className="p-6 space-y-6">
+    <fieldset disabled={genLoading} className="min-w-0 p-6 space-y-6">
       <div>
         <h1 className="text-2xl font-bold">BAST & SPK</h1>
         <p className="text-gray-600 mt-1">
@@ -298,7 +323,7 @@ export default function BastSpkPage() {
         </p>
         {expiresAtInfo ? (
           <p className="text-xs text-gray-500 mt-1">
-            Link & file dokumen berlaku sampai: {expiresAtInfo}
+            Tautan Word berlaku hingga {expiresAtInfo}
           </p>
         ) : null}
       </div>
@@ -424,8 +449,8 @@ export default function BastSpkPage() {
             <input
               className="w-full rounded-md border px-3 py-2 bg-white"
               value={nomorSPK}
-              onChange={(e) => setNomorSPK(e.target.value)}
-              placeholder="Nomor SPK otomatis, bisa diubah"
+              readOnly
+              placeholder="Nomor SPK otomatis"
               disabled={!selectedUserId}
             />
           </div>
@@ -435,8 +460,8 @@ export default function BastSpkPage() {
             <input
               className="w-full rounded-md border px-3 py-2 bg-white"
               value={nomorBAST}
-              onChange={(e) => setNomorBAST(e.target.value)}
-              placeholder="Nomor BAST otomatis, bisa diubah"
+              readOnly
+              placeholder="Nomor BAST otomatis"
               disabled={!selectedUserId}
             />
           </div>
@@ -475,7 +500,9 @@ export default function BastSpkPage() {
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-lg font-bold">Preview Kegiatan</h2>
           <span className="text-sm text-gray-600">
-            ESPK dan BAST dapat dipilih terpisah sesuai status cetaknya.
+            SPK dan BAST tersedia mulai pukul 00.00 WIB pada tanggal 1 setelah
+            bulan penyerahan masing-masing berakhir. Jika kegiatan masih
+            berlangsung, BAST menunggu waktu selesai kegiatan.
           </span>
         </div>
 
@@ -566,11 +593,8 @@ export default function BastSpkPage() {
                           type="number"
                           disabled={disabled}
                           value={r.editUnitCost}
-                          onChange={(e) =>
-                            onRecalcRow(idx, {
-                              editUnitCost: toNumber(e.target.value),
-                            })
-                          }
+                          readOnly
+                          title="Honor satuan mengikuti pengaturan kegiatan"
                         />
                       </td>
                       <td className="border p-2 text-right">
@@ -626,7 +650,7 @@ export default function BastSpkPage() {
         <div className="mt-4 flex flex-col gap-3 items-end">
           <button
             className={`${styles.button} !w-auto`}
-            disabled={genLoading || !selectedUserId || eligibleCount === 0}
+            disabled={genLoading || previewLoading || !selectedUserId || eligibleCount === 0}
             onClick={() => {
               if (!selectedUserId) return toast.error("Pilih petugas dulu.");
               if (!ppkUserId.trim()) return toast.error("PPK wajib dipilih.");
@@ -650,8 +674,12 @@ export default function BastSpkPage() {
                   includedBAST: !!r.includedBAST,
                 }));
 
+              if (!payloadRows.length) return toast.error("Pilih kegiatan SPK atau BAST.");
               setSpkUrl(null);
               setBastUrl(null);
+              setSpkExcel(null);
+              setBastExcel(null);
+              setExpiresAtInfo("");
 
               generateDocs({
                 variables: {
@@ -674,44 +702,50 @@ export default function BastSpkPage() {
               });
             }}
           >
-            {genLoading ? "Membuat Dokumen..." : "Buat SPK & BAST"}
+            {genLoading ? "Membuat Dokumen..." : "Buat dokumen dan lampiran"}
           </button>
 
-          <div className="flex gap-2">
-            <button
-              type="button"
-              className="px-4 py-2 rounded bg-blue-600 text-white disabled:opacity-50"
-              disabled={!spkUrl}
-              onClick={() => window.open(spkUrl!, "_blank")}
-            >
-              Download SPK
-            </button>
-
-            <button
-              type="button"
-              className="px-4 py-2 rounded bg-green-600 text-white disabled:opacity-50"
-              disabled={!bastUrl}
-              onClick={() => window.open(bastUrl!, "_blank")}
-            >
-              Download BAST
-            </button>
+          <div className="grid w-full sm:w-auto gap-2 sm:grid-cols-2">
+            {[
+              { kind: "SPK", url: spkUrl, excel: spkExcel },
+              { kind: "BAST", url: bastUrl, excel: bastExcel },
+            ].map(({ kind, url, excel }) => (
+              <React.Fragment key={kind}>
+                <button
+                  type="button"
+                  className="rounded bg-blue-700 px-4 py-2 text-white disabled:opacity-50"
+                  disabled={!url || genLoading}
+                  onClick={() => url && window.open(url, "_blank", "noopener")}
+                >
+                  Unduh {kind} (Word)
+                </button>
+                <button
+                  type="button"
+                  className="rounded bg-emerald-700 px-4 py-2 text-white disabled:opacity-50"
+                  disabled={!excel || genLoading}
+                  onClick={() => excel && downloadExcel(excel)}
+                >
+                  Unduh lampiran {kind} (Excel)
+                </button>
+              </React.Fragment>
+            ))}
           </div>
         </div>
 
         {expiresAtInfo && (
           <p className="mt-2 text-sm text-gray-600">
-            File tersimpan sementara. Akan terhapus otomatis sekitar:{" "}
+            Unduh Excel sebelum berpindah halaman atau periode. Tautan Word berlaku hingga{" "}
             <b>{expiresAtInfo}</b>
           </p>
         )}
 
         {eligibleCount === 0 && rows.length > 0 && (
           <p className="mt-3 text-sm text-yellow-700">
-            Tidak ada kegiatan yang bisa dicetak pada periode ini. Dokumen belum bisa
-            dibuat.
+            Belum ada kegiatan yang bisa dicetak pada periode ini.
+            Klik Tampilkan Kegiatan untuk memperbarui status cetak.
           </p>
         )}
       </div>
-    </div>
+    </fieldset>
   );
 }

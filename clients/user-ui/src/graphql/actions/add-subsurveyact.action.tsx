@@ -8,6 +8,7 @@ mutation AddSubSurveyActivity($input: CreateSubSurveyActivityDTO!) {
     name
     slug
     surveyActivityId
+    ikiId
     startDate
     endDate
     handoverMonth

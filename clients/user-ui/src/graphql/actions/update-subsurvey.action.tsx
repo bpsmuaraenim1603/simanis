@@ -6,6 +6,7 @@ export const UPDATE_SUB_SURVEY_ACTIVITY = gql`
       id
       name
       slug
+      ikiId
       startDate
       endDate
       handoverMonth

@@ -109,6 +109,7 @@ model SurveyActivity {
   chief   User   @relation(fields: [chiefId], references: [id])
 
   SubSurveyActivity SubSurveyActivity[]
+  indicators Iki[]
 }
 
 model SampleType {
@@ -119,6 +120,7 @@ model SampleType {
 }
 
 model SubSurveyActivity {
+  indicatorLink ActivityIki?
   id               String          @id @default(uuid())
   name             String
   slug             String          @unique
@@ -395,4 +397,40 @@ model SystemSetting {
   value     String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+model Iku {
+  id        String @id @default(uuid())
+  year      Int
+  code      String
+  name      String
+  objective String
+  outcome   String
+  target    Float
+  createdBy String
+  items     Iki[]
+
+  @@unique([year, code])
+}
+
+model Iki {
+  id       String @id @default(uuid())
+  name     String
+  ikuId    String
+  teamId   String
+  iku      Iku @relation(fields: [ikuId], references: [id], onDelete: Restrict)
+  team     SurveyActivity @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  links    ActivityIki[]
+
+  @@unique([ikuId, teamId, name])
+  @@index([teamId])
+}
+
+model ActivityIki {
+  activityId String @id
+  ikiId      String
+  activity   SubSurveyActivity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  iki        Iki @relation(fields: [ikiId], references: [id], onDelete: Restrict)
+
+  @@index([ikiId])
 }

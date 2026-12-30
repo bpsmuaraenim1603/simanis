@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import {
-  ChartNoAxesCombined, ChevronDown, ChevronRight, Contact,
+  Target, ChartNoAxesCombined, ChevronDown, ChevronRight, Contact,
   FileText, House, LucideIcon, TriangleAlert, User, Users,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -23,6 +23,12 @@ const NavItems = ({ isMinimized = false }: { isMinimized?: boolean }) => {
   const pathname = usePathname();
   const { data } = useQuery(GET_ALL_SURVEY_ACTIVITIES);
 
+  const isChief = !!user?.id && data?.allSurveyActivities?.some(
+    (team: { chiefId: string }) => team.chiefId === user.id
+  );
+  const managesIndicators = isChief || hasAnyRole(user, ["Admin", "Superadmin"]) ||
+    ["Admin", "Superadmin"].includes(user?.primaryRole ?? "");
+
   const dynamiSurveyProgress = data?.allSurveyActivities?.map(
     (item: { name: any; slug: any }) => ({ title: item.name, url: `/progress/${item.slug}` })
   );
@@ -33,7 +39,8 @@ const NavItems = ({ isMinimized = false }: { isMinimized?: boolean }) => {
   }[] = [
     { title: "Beranda", hovertitle: "Beranda", url: "/dashboard", style: "border-b-2 border-t-2 border-white py-2", logo: House },
     ...(hasAnyRole(user, ["Superadmin", "Keuangan"]) ? [{ title: "Kontrol Pengguna", hovertitle: "Kontrol Pengguna", url: "/superadmin", logo: User, style: "border-b-2 border-white pb-2" }] : []),
-    ...(hasAnyRole(user, ["Admin", "Superadmin", "Keuangan"]) ? [{ title: "Manajemen Tim", hovertitle: "Manajemen Tim", url: "/admin", logo: User, style: "border-b-2 border-white pb-2" }] : []),
+    ...(managesIndicators ? [{ title: "IKU dan IKI", hovertitle: "IKU dan IKI", url: "/indikator", logo: Target, style: "border-b-2 border-white pb-2" }] : []),
+    ...(hasAnyRole(user, ["Admin", "Superadmin", "Keuangan"]) || isChief ? [{ title: "Manajemen Tim", hovertitle: "Manajemen Tim", url: "/admin", logo: User, style: "border-b-2 border-white pb-2" }] : []),
     ...(hasAnyRole(user, ["Supervisor", "Superadmin"]) ? [{ title: "Pengawas", hovertitle: "Pengawas", url: "/supervisor", logo: User, style: "border-b-2 border-white pb-2" }] : []),
     ...(hasRole(user, "User") ? [{ title: "Petugas", hovertitle: "Petugas", url: "/user", logo: User, style: "border-b-2 border-white pb-2" }] : []),
     { title: "KEGIATAN LAPANGAN", url: "#kegiatanlapangan", unhover: true },

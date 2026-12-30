@@ -190,7 +190,7 @@ function SingleMonthMitraTable({
     "DESEMBER",
   ];
 
-  const rowsMonth = rowsByMonth.get(activeMonth) ?? [];
+  const rowsMonth = useMemo(() => (rowsByMonth.get(activeMonth) ?? []).filter(r => !r.codeOnly), [rowsByMonth, activeMonth]);
 
   const monthOptions: HUSelectOption[] = useMemo(
     () =>
@@ -232,12 +232,6 @@ function SingleMonthMitraTable({
         );
       });
     });
-    ordered.sort((a, b) =>
-      String(a?.[0]?.name ?? "").localeCompare(
-        String(b?.[0]?.name ?? ""),
-        "id",
-      ),
-    );
     return ordered;
   }, [rowsMonth]);
 
@@ -486,6 +480,7 @@ function SingleMonthDocCodeTable({
   rowsByMonth: Map<number, any[]>;
 }) {
   const rowsMonth = rowsByMonth.get(activeMonth) ?? [];
+  const [order, setOrder] = useState<"spkCode" | "bastCode">("spkCode");
   const rows = useMemo(() => {
     const map = new Map<string, any>();
     for (const r of rowsMonth) {
@@ -503,12 +498,21 @@ function SingleMonthDocCodeTable({
       }
     }
     return Array.from(map.values()).sort((a, b) =>
-      String(a.name ?? "").localeCompare(String(b.name ?? ""), "id"),
+      (a[order] === "-" ? "ZZZ" : a[order]).localeCompare(
+        b[order] === "-" ? "ZZZ" : b[order], "id", { numeric: true, ignorePunctuation: false }
+      )
     );
-  }, [rowsMonth]);
+  }, [rowsMonth, order]);
 
   return (
     <div className="mt-3 overflow-auto border rounded-md overflow-y-auto max-h-[400px]">
+      <label className="block p-2 text-sm">Urutkan berdasarkan
+        <select className="ml-2 border rounded p-1" value={order}
+          onChange={e => setOrder(e.target.value === "bastCode" ? "bastCode" : "spkCode")}>
+          <option value="spkCode">Kode SPK</option>
+          <option value="bastCode">Kode BAST</option>
+        </select>
+      </label>
       <table className="min-w-[760px] w-full text-[12px]">
         <thead className="bg-gray-50">
           <tr className="border-b">
@@ -642,8 +646,6 @@ function MonthlyStaffUsagePanel({
   const defaultPpkId =
     (ppkData?.ppkOptions ?? []).find((x: any) => x?.isDefault)?.id ?? "";
   const [selectedDefaultPpkId, setSelectedDefaultPpkId] = useState<string>("");
-  const [spkStartNumber, setSpkStartNumber] = useState<number>(1);
-  const [bastStartNumber, setBastStartNumber] = useState<number>(1);
   const [spkFormat, setSpkFormat] = useState<string>(
     "{KODE}/16030/HK.600/{MM}/SPK/{YYYY}",
   );
@@ -659,8 +661,6 @@ function MonthlyStaffUsagePanel({
   useEffect(() => {
     const cfg = docNumberConfigData?.DocNumberConfig;
     if (!cfg) return;
-    setSpkStartNumber(Number(cfg.spkStartNumber ?? 1));
-    setBastStartNumber(Number(cfg.bastStartNumber ?? 1));
     setSpkFormat(
       String(cfg.spkFormat ?? "{KODE}/16030/HK.600/{MM}/SPK/{YYYY}"),
     );
@@ -703,17 +703,9 @@ function MonthlyStaffUsagePanel({
 
   const mitraRowsByMonth = useMemo(() => {
     const map = new Map<number, any[]>();
-    const arr = [...exportPreviewRows].sort((a, b) => {
-      const aa = String(a?.subsurveyactivity ?? "");
-      const bb = String(b?.subsurveyactivity ?? "");
-      if (aa !== bb) return aa.localeCompare(bb);
-      return String(a?.name ?? "").localeCompare(String(b?.name ?? ""));
-    });
-    if (arr.length) {
-      map.set(activeMonth, arr);
-    }
+    map.set(activeMonth, exportPreviewRows.filter(r => r.month === activeMonth && r.year === year));
     return map;
-  }, [exportPreviewRows, activeMonth]);
+  }, [exportPreviewRows, activeMonth, year]);
 
   const uniqueUsersYear = useMemo(() => {
     const set = new Set<string>();
@@ -831,6 +823,7 @@ function MonthlyStaffUsagePanel({
 
       const groups = new Map<number, any[]>();
       for (const r of rowsUserOnly) {
+        if (r.codeOnly) continue;
         const m = Number(r.month ?? 1);
         if (!groups.has(m)) groups.set(m, []);
         groups.get(m)!.push(r);
@@ -881,9 +874,7 @@ function MonthlyStaffUsagePanel({
       ];
 
       for (let m = 1; m <= 12; m++) {
-        const data = (groups.get(m) ?? [])
-          .slice()
-          .sort((a, b) => (a?.name ?? "").localeCompare(b?.name ?? "", "id"));
+        const data = groups.get(m) ?? [];
 
         const sheetName = `${monthNames[m - 1]} HONOR ${year}`;
         const ws = wb.addWorksheet(sheetName, {
@@ -969,12 +960,7 @@ function MonthlyStaffUsagePanel({
           byUser.get(k)!.push(r);
         }
 
-        const userGroups = Array.from(byUser.values()).sort((a, b) =>
-          String(a?.[0]?.name ?? "").localeCompare(
-            String(b?.[0]?.name ?? ""),
-            "id",
-          ),
-        );
+        const userGroups = Array.from(byUser.values());
 
         let no = 1;
         let currentRow = 3;
@@ -1084,6 +1070,20 @@ function MonthlyStaffUsagePanel({
           currentRow++;
           no++;
         }
+      }
+
+      const codes = wb.addWorksheet("Kode SPK dan BAST");
+      codes.addRow(["Bulan", "Nama Mitra", "Kode SPK", "Kode BAST", "Nomor SPK", "Nomor BAST"]);
+      codes.getRow(1).font = { bold: true };
+      codes.views = [{ state: "frozen", ySplit: 1 }];
+      codes.autoFilter = "A1:F1";
+      [16, 36, 15, 15, 46, 46].forEach((width, i) => { codes.getColumn(i + 1).width = width; });
+      const listed = new Set<string>();
+      for (const r of rowsUserOnly) {
+        const key = r.month + ":" + r.userId;
+        if (listed.has(key)) continue;
+        listed.add(key);
+        codes.addRow([monthNames[r.month - 1], r.name, r.spkCode, r.bastCode, r.spkNumber, r.bastNumber]);
       }
 
       const filename = `Ekspor_Mitra_Bulanan_${year}.xlsx`;
@@ -1208,30 +1208,7 @@ function MonthlyStaffUsagePanel({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">
-                  Nomor awal SPK
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  value={spkStartNumber}
-                  onChange={(e) => setSpkStartNumber(Number(e.target.value))}
-                  className="w-full rounded-md border px-3 py-2 text-sm bg-white"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">
-                  Nomor awal BAST
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  value={bastStartNumber}
-                  onChange={(e) => setBastStartNumber(Number(e.target.value))}
-                  className="w-full rounded-md border px-3 py-2 text-sm bg-white"
-                />
-              </div>
+              <p className="md:col-span-2 text-sm">SPK dan BAST masing-masing dimulai dari B-001 setiap bulan.</p>
               <div>
                 <label className="block text-xs font-semibold mb-1">
                   Format SPK
@@ -1261,8 +1238,8 @@ function MonthlyStaffUsagePanel({
                 try {
                   await setDocNumberConfig({
                     variables: {
-                      spkStartNumber,
-                      bastStartNumber,
+                      spkStartNumber: 1,
+                      bastStartNumber: 1,
                       spkFormat,
                       bastFormat,
                     },
@@ -1436,6 +1413,7 @@ function MonthlyStaffUsagePanel({
 
       <div className="border rounded-lg p-3 sm:p-4">
         <div className="font-semibold">Kode SPK dan BAST Mitra Bulanan</div>
+        <p className="text-sm">Urutan awal mengikuti nama A–Z. Setelah bulan dokumen berakhir (WIB), mitra susulan mendapat nomor berikutnya. Nomor yang sudah diterbitkan tetap.</p>
         <SingleMonthDocCodeTable
           year={year}
           activeMonth={activeMonth}

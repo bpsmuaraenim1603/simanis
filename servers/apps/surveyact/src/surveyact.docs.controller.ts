@@ -1,6 +1,6 @@
 import { Body, Controller, Post, Res } from '@nestjs/common';
 import type { Response } from 'express';
-import JSZip from 'jszip';
+import JSZip = require('jszip');
 import { SurveyActivityService } from './surveyacts.service';
 
 type MonthlyStaffZipBody = {
@@ -51,8 +51,12 @@ export class SurveyactDocsController {
     });
 
     const zip = new JSZip();
-    zip.file(built.spkFileName, built.spkBuffer);
-    zip.file(built.bastFileName, built.bastBuffer);
+    if (built.spkBuffer) zip.file(built.spkFileName, built.spkBuffer);
+    if (built.bastBuffer) zip.file(built.bastFileName, built.bastBuffer);
+
+    for (const attachment of [built.spkExcel, built.bastExcel]) {
+      if (attachment) zip.file(attachment.filename, attachment.buffer);
+    }
 
     const zipBuffer = await zip.generateAsync({ type: 'nodebuffer' });
 
