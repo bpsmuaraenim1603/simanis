@@ -21,6 +21,142 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { currentPeriod } from './monthly-document-numbers';
 
 @InputType()
+export class IndicatorImportRow {
+  @Field(() => Int) row!: number;
+  @Field() name!: string;
+  @Field({ nullable: true }) code?: string;
+  @Field({ nullable: true }) objective?: string;
+  @Field({ nullable: true }) outcome?: string;
+  @Field(() => Float, { nullable: true }) target?: number;
+  @Field(() => ID, { nullable: true }) ikuId?: string;
+  @Field(() => ID, { nullable: true }) teamId?: string;
+  @Field(() => ID, { nullable: true }) ikiId?: string;
+  @Field(() => ID, { nullable: true }) employeeId?: string;
+}
+
+export async function insertIndicators(
+  tx: DB,
+  actor: string,
+  year: number,
+  kind: string,
+  rows: IndicatorImportRow[],
+) {
+  checkYear(year);
+  if (!rows.length || rows.length > 500)
+    bad('Unggah 1 sampai 500 baris per file.');
+  const access = await indicatorAccess(tx, actor);
+  const keys = new Set<string>();
+  function unique(row: number, ...parts: string[]) {
+    const key = JSON.stringify(parts);
+    if (keys.has(key)) bad('Data ganda pada baris ' + row + '.');
+    keys.add(key);
+  }
+  if (kind === 'IKU') {
+    const data = rows.map((r) => {
+      const code = clean(
+        r.code ?? '',
+        'Kode IKU baris ' + r.row,
+        50,
+      ).toUpperCase();
+      unique(r.row, code);
+      const target = r.target;
+      if (
+        typeof target !== 'number' ||
+        !Number.isFinite(target) ||
+        target < 0 ||
+        target > 100
+      )
+        throw new BadRequestException(
+          'Target harus 0–100 pada baris ' + r.row + '.',
+        );
+      return {
+        year,
+        code,
+        createdBy: actor,
+        target,
+        name: clean(r.name, 'Indikator baris ' + r.row),
+        objective: clean(r.objective ?? '', 'Tujuan baris ' + r.row),
+        outcome: clean(r.outcome ?? '', 'Sasaran baris ' + r.row),
+      };
+    });
+    const existing = await tx.iku.findMany({
+      where: { year },
+      select: { code: true },
+    });
+    const codes = new Set(existing.map((i) => i.code.toUpperCase()));
+    const duplicate = data.findIndex((i) => codes.has(i.code));
+    if (duplicate >= 0)
+      bad('Kode IKU baris ' + rows[duplicate].row + ' sudah terdaftar.');
+    return (await tx.iku.createMany({ data })).count;
+  }
+  if (kind === 'IKI') {
+    const parents = await tx.iku.findMany({
+      where: { year },
+      select: { id: true },
+    });
+    const valid = new Set(parents.map((p) => p.id));
+    const data = rows.map((r) => {
+      const teamId = r.teamId ?? '',
+        ikuId = r.ikuId ?? '';
+      if (!valid.has(ikuId))
+        bad('IKU tidak tersedia pada tahun ini di baris ' + r.row + '.');
+      access.requireTeam(teamId);
+      const name = clean(r.name, 'IKI Ketua Tim baris ' + r.row, 500);
+      unique(r.row, ikuId, teamId, name.toUpperCase());
+      return { teamId, ikuId, name };
+    });
+    const existing = await tx.iki.findMany({
+      where: { iku: { year }, teamId: { in: access.teams.map((t) => t.id) } },
+      select: { name: true, teamId: true, ikuId: true },
+    });
+    for (const i of existing)
+      if (keys.has(JSON.stringify([i.ikuId, i.teamId, i.name.toUpperCase()])))
+        bad('IKI Ketua Tim sudah terdaftar. Perbarui daftar dan periksa file.');
+    return (await tx.iki.createMany({ data })).count;
+  }
+  if (kind !== 'IKI Pegawai') bad('Jenis template tidak dikenal.');
+  const parents = await tx.iki.findMany({
+    where: { iku: { year }, teamId: { in: access.teams.map((t) => t.id) } },
+    select: {
+      id: true,
+      ikuId: true,
+      employees: { select: { employeeId: true } },
+    },
+  });
+  const byId = new Map(parents.map((p) => [p.id, p]));
+  const supervisors = new Set(
+    (
+      await tx.user.findMany({
+        where: { primaryRole: 'Supervisor' },
+        select: { id: true },
+      })
+    ).map((p) => p.id),
+  );
+  const data = rows.map((r) => {
+    const ikiId = r.ikiId ?? '',
+      employeeId = r.employeeId ?? '';
+    const parent = byId.get(ikiId);
+    if (!parent || parent.ikuId !== r.ikuId)
+      throw new BadRequestException(
+        'IKU dan IKI Ketua Tim tidak cocok atau di luar wewenang pada baris ' +
+          r.row +
+          '.',
+      );
+    if (!supervisors.has(employeeId))
+      bad('Pilih pegawai berperan utama Pengawas pada baris ' + r.row + '.');
+    if (parent.employees.some((p) => p.employeeId === employeeId))
+      bad('IKI Pegawai baris ' + r.row + ' sudah terdaftar.');
+    unique(r.row, ikiId, employeeId);
+    return {
+      ikiId,
+      employeeId,
+      name: clean(r.name, 'IKI Pegawai baris ' + r.row, 500),
+    };
+  });
+  return (await tx.employeeIki.createMany({ data })).count;
+}
+
+@InputType()
 export class IkuInput {
   @Field(() => ID, { nullable: true }) id?: string;
   @Field(() => Int) year!: number;
@@ -47,8 +183,29 @@ class IndicatorActivity {
   @Field(() => Int) collected!: number;
   @Field() complete!: boolean;
 }
+@InputType()
+export class EmployeeIkiInput {
+  @Field(() => ID, { nullable: true }) id?: string;
+  @Field(() => ID) ikiId!: string;
+  @Field(() => ID) employeeId!: string;
+  @Field() name!: string;
+}
+@ObjectType()
+class EmployeeChoice {
+  @Field(() => ID) id!: string;
+  @Field() name!: string;
+}
+@ObjectType()
+class EmployeeIndicator {
+  @Field(() => ID) id!: string;
+  @Field() name!: string;
+  @Field(() => ID) employeeId!: string;
+  @Field() employee!: string;
+  @Field(() => [IndicatorActivity]) activities!: IndicatorActivity[];
+}
 @ObjectType()
 class TeamIndicator {
+  @Field(() => [EmployeeIndicator]) employees!: EmployeeIndicator[];
   @Field(() => ID) id!: string;
   @Field() name!: string;
   @Field(() => ID) teamId!: string;
@@ -79,6 +236,7 @@ class IndicatorTeam {
 }
 @ObjectType()
 class IndicatorBoard {
+  @Field(() => [EmployeeChoice]) supervisors!: EmployeeChoice[];
   @Field(() => [AnnualIndicator]) indicators!: AnnualIndicator[];
   @Field(() => [IndicatorTeam]) teams!: IndicatorTeam[];
   @Field(() => Int) unlinked!: number;
@@ -213,6 +371,8 @@ async function write<T>(db: PrismaService, fn: (tx: DB) => Promise<T>) {
     });
   } catch (e) {
     if (e instanceof Prisma.PrismaClientKnownRequestError) {
+      if (e.code === 'P2002' && e.meta?.modelName === 'EmployeeIki')
+        bad('Pegawai sudah memiliki IKI pada IKI Ketua Tim ini.');
       if (e.code === 'P2002')
         bad(
           'Kode IKU pada tahun ini atau IKI pada tim dan IKU yang sama sudah terdaftar.',
@@ -277,7 +437,7 @@ export class IndicatorResolver {
     checkYear(year);
     const access = await indicatorAccess(this.db, ctx.req.user.id);
     const now = new Date();
-    const [rows, unlinked] = await this.db.$transaction([
+    const [rows, unlinked, supervisors] = await this.db.$transaction([
       this.db.iku.findMany({
         where: { year },
         orderBy: { code: 'asc' },
@@ -288,6 +448,12 @@ export class IndicatorResolver {
               team: {
                 select: { name: true, chief: { select: { name: true } } },
               },
+              employees: {
+                include: {
+                  employee: { select: { name: true, primaryRole: true } },
+                },
+                orderBy: { name: 'asc' },
+              },
               links: {
                 select: {
                   activity: {
@@ -297,8 +463,9 @@ export class IndicatorResolver {
                       endDate: true,
                       targetSample: true,
                       UserProgress: {
-                        where: { progressRole: 'PETUGAS' },
                         select: {
+                          userId: true,
+                          progressRole: true,
                           _count: {
                             select: {
                               samples: { where: { cacahStatus: 'Selesai' } },
@@ -324,19 +491,54 @@ export class IndicatorResolver {
           },
         },
       }),
+      this.db.user.findMany({
+        where: { primaryRole: 'Supervisor' },
+        select: { id: true, name: true },
+        orderBy: { name: 'asc' },
+      }),
     ]);
     const indicators = rows.map((row) => {
-      const items = row.items.map((i) => ({
-        id: i.id,
-        name: i.name,
-        teamId: i.teamId,
-        team: i.team.name,
-        chief: i.team.chief.name,
-        editable: access.owns(i.teamId),
-        activities: i.links
-          .map((l) => activityProgress(l.activity, now))
-          .sort((a, b) => a.endDate.getTime() - b.endDate.getTime()),
-      }));
+      const items = row.items.map((i) => {
+        const assignments = new Map<string, Set<string>>();
+        const activities = i.links
+          .map(({ activity }) => {
+            assignments.set(
+              activity.id,
+              new Set(activity.UserProgress.map((p) => p.userId)),
+            );
+            return activityProgress(
+              {
+                ...activity,
+                UserProgress: activity.UserProgress.filter(
+                  (p) => p.progressRole === 'PETUGAS',
+                ),
+              },
+              now,
+            );
+          })
+          .sort((a, b) => a.endDate.getTime() - b.endDate.getTime());
+        return {
+          id: i.id,
+          name: i.name,
+          teamId: i.teamId,
+          team: i.team.name,
+          chief: i.team.chief.name,
+          editable: access.owns(i.teamId),
+          activities,
+          employees: i.employees.map((e) => ({
+            id: e.id,
+            name: e.name,
+            employeeId: e.employeeId,
+            employee: e.employee.name,
+            activities:
+              e.employee.primaryRole === 'Supervisor'
+                ? activities.filter((a) =>
+                    assignments.get(a.id)?.has(e.employeeId),
+                  )
+                : [],
+          })),
+        };
+      });
       return {
         ...row,
         items,
@@ -348,6 +550,7 @@ export class IndicatorResolver {
     });
     return {
       indicators,
+      supervisors,
       unlinked,
       teams: access.teams.map((t) => ({
         id: t.id,
@@ -400,17 +603,22 @@ export class IndicatorResolver {
       if (!input.id) return (await tx.iki.create({ data })).id;
       const old = await tx.iki.findUnique({
         where: { id: input.id },
-        include: { iku: true, _count: { select: { links: true } } },
+        include: {
+          iku: true,
+          _count: { select: { links: true, employees: true } },
+        },
       });
       if (!old) throw new NotFoundException('IKI tidak ditemukan.');
       access.requireTeam(old.teamId);
       if (old.iku.year !== parent.year)
         bad('Tahun indikator tidak boleh dipindahkan.');
       if (
-        old._count.links &&
+        (old._count.links || old._count.employees) &&
         (old.ikuId !== data.ikuId || old.teamId !== data.teamId)
       )
-        bad('Pindahkan kegiatan terkait sebelum mengganti tim atau IKU.');
+        bad(
+          'Pindahkan kegiatan dan IKI Pegawai terkait sebelum mengganti tim atau IKU.',
+        );
       return (await tx.iki.update({ where: { id: input.id }, data })).id;
     });
   }
@@ -444,10 +652,12 @@ export class IndicatorResolver {
       const access = await indicatorAccess(tx, ctx.req.user.id);
       const item = await tx.iki.findUnique({
         where: { id },
-        include: { _count: { select: { links: true } } },
+        include: { _count: { select: { links: true, employees: true } } },
       });
       if (!item) throw new NotFoundException('IKI tidak ditemukan.');
       access.requireTeam(item.teamId);
+      if (item._count.employees)
+        bad('IKI Ketua Tim masih memiliki IKI Pegawai.');
       if (item._count.links)
         bad(
           'IKI masih digunakan oleh ' +
@@ -457,5 +667,74 @@ export class IndicatorResolver {
       await tx.iki.delete({ where: { id } });
       return true;
     });
+  }
+
+  @Mutation(() => ID)
+  async saveEmployeeIki(
+    @Context() ctx: ContextUser,
+    @Args('input') input: EmployeeIkiInput,
+  ) {
+    const data = {
+      name: clean(input.name, 'IKI Pegawai', 500),
+      ikiId: input.ikiId,
+      employeeId: input.employeeId,
+    };
+    return write(this.db, async (tx) => {
+      const access = await indicatorAccess(tx, ctx.req.user.id);
+      const parent = await tx.iki.findUnique({
+        where: { id: data.ikiId },
+        include: { iku: { select: { year: true } } },
+      });
+      if (!parent)
+        throw new NotFoundException('Pilih IKI Ketua Tim yang tersedia.');
+      access.requireTeam(parent.teamId);
+      const person = await tx.user.findUnique({
+        where: { id: data.employeeId },
+        select: { primaryRole: true },
+      });
+      if (person?.primaryRole !== 'Supervisor')
+        bad('Peran utama pegawai harus Pengawas.');
+      if (!input.id) return (await tx.employeeIki.create({ data })).id;
+      const old = await tx.employeeIki.findUnique({
+        where: { id: input.id },
+        include: { iki: { include: { iku: { select: { year: true } } } } },
+      });
+      if (!old) throw new NotFoundException('IKI Pegawai tidak ditemukan.');
+      access.requireTeam(old.iki.teamId);
+      if (old.iki.iku.year !== parent.iku.year)
+        bad('Tahun IKI Pegawai tidak boleh berubah.');
+      return (await tx.employeeIki.update({ where: { id: input.id }, data }))
+        .id;
+    });
+  }
+  @Mutation(() => Boolean)
+  async deleteEmployeeIki(
+    @Context() ctx: ContextUser,
+    @Args('id', { type: () => ID }) id: string,
+  ) {
+    return write(this.db, async (tx) => {
+      const access = await indicatorAccess(tx, ctx.req.user.id);
+      const item = await tx.employeeIki.findUnique({
+        where: { id },
+        include: { iki: { select: { teamId: true } } },
+      });
+      if (!item) throw new NotFoundException('IKI Pegawai tidak ditemukan.');
+      access.requireTeam(item.iki.teamId);
+      await tx.employeeIki.delete({ where: { id } });
+      return true;
+    });
+  }
+
+  @Mutation(() => Int)
+  async importIndicators(
+    @Context() ctx: ContextUser,
+    @Args('year', { type: () => Int }) year: number,
+    @Args('kind') kind: string,
+    @Args('rows', { type: () => [IndicatorImportRow] })
+    rows: IndicatorImportRow[],
+  ) {
+    return write(this.db, (tx) =>
+      insertIndicators(tx, ctx.req.user.id, year, kind, rows),
+    );
   }
 }

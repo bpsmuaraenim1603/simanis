@@ -9,7 +9,15 @@ export type Activity = {
   collected: number;
   complete: boolean;
 };
+export type EmployeeIki = {
+  id: string;
+  name: string;
+  employeeId: string;
+  employee: string;
+  activities: Activity[];
+};
 export type Iki = {
+  employees: EmployeeIki[];
   id: string;
   name: string;
   teamId: string;
@@ -33,6 +41,7 @@ export type Iku = {
 };
 export type Board = {
   annualIndicators: {
+    supervisors: { id: string; name: string }[];
     indicators: Iku[];
     teams: { id: string; name: string; chief: string }[];
     unlinked: number;
@@ -52,6 +61,10 @@ export const TEAM_IKI = gql`
 export const ANNUAL_INDICATORS = gql`
   query SurveyAnnualIndicators($year: Int!) {
     annualIndicators(year: $year) {
+      supervisors {
+        id
+        name
+      }
       teams {
         id
         name
@@ -76,6 +89,20 @@ export const ANNUAL_INDICATORS = gql`
           team
           chief
           editable
+          employees {
+            id
+            name
+            employeeId
+            employee
+            activities {
+              id
+              name
+              target
+              collected
+              complete
+              endDate
+            }
+          }
           activities {
             id
             name
@@ -107,5 +134,22 @@ export const DELETE_IKU = gql`
 export const DELETE_IKI = gql`
   mutation SurveyDeleteIki($id: ID!) {
     deleteIki(id: $id)
+  }
+`;
+
+export const SAVE_EMPLOYEE = gql`
+  mutation SurveySaveEmployeeIki($input: EmployeeIkiInput!) {
+    saveEmployeeIki(input: $input)
+  }
+`;
+export const DELETE_EMPLOYEE = gql`
+  mutation SurveyDeleteEmployeeIki($id: ID!) {
+    deleteEmployeeIki(id: $id)
+  }
+`;
+
+export const IMPORT_INDICATORS = gql`
+  mutation SurveyImportIndicators($year: Int!, $kind: String!, $rows: [IndicatorImportRow!]!) {
+    importIndicators(year: $year, kind: $kind, rows: $rows)
   }
 `;

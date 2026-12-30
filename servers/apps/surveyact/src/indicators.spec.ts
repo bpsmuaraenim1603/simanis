@@ -13,7 +13,11 @@ const makeActivity = (targetSample: number, counts: number[], delta = 0) => ({
   name: 'Survei',
   targetSample,
   endDate: new Date(now.getTime() + delta),
-  UserProgress: counts.map((samples) => ({ _count: { samples } })),
+  UserProgress: counts.map((samples) => ({
+    userId: 'person',
+    progressRole: 'PETUGAS',
+    _count: { samples },
+  })),
 });
 function fixture(role = 'Admin', chief = true) {
   const teams = [
@@ -26,7 +30,10 @@ function fixture(role = 'Admin', chief = true) {
       typeof fn === 'function' ? fn(db) : Promise.all(fn),
     ),
     $queryRaw: jest.fn(),
-    user: { findUnique: async () => ({ primaryRole: role, roles: [role] }) },
+    user: {
+      findMany: async () => [],
+      findUnique: async () => ({ primaryRole: role, roles: [role] }),
+    },
     surveyActivity: {
       findMany: async ({ where }: any) =>
         where.chiefId ? teams.slice(0, chief ? 1 : 0) : teams,
@@ -108,6 +115,7 @@ test('IKU menghitung kegiatan lintas IKI, bukan rata-rata persentase tiap tim', 
       items: teams.map((team, i) => ({
         team,
         teamId: team.id,
+        employees: [],
         links: i ? [act(0), act(4)] : [act(5)],
       })),
     },
@@ -123,8 +131,9 @@ test('IKU menghitung kegiatan lintas IKI, bukan rata-rata persentase tiap tim', 
   expect(
     query.include.items.include.links.select.activity.select.UserProgress,
   ).toMatchObject({
-    where: { progressRole: 'PETUGAS' },
     select: {
+      userId: true,
+      progressRole: true,
       _count: { select: { samples: { where: { cacahStatus: 'Selesai' } } } },
     },
   });
@@ -225,4 +234,155 @@ test('hubungan wajib satu IKI sesuai tahun WIB dan tim saat membuat dan mengedit
   expect(db.subSurveyActivity.update.mock.calls[0][0].data).not.toHaveProperty(
     'ikiId',
   );
+});
+
+test('Satu kegiatan per pegawai meski beberapa blok, tanpa menggandakan sampel atau memasukkan tim lain', async () => {
+  const { db, ctx, teams, resolver } = fixture();
+  const person = (id: string, primaryRole = 'Supervisor') => ({
+    id,
+    name: id,
+    employeeId: id,
+    employee: { name: id, primaryRole },
+  });
+  const link = (id: string, n: number, assigned: string[]) => ({
+    activity: {
+      ...makeActivity(5, [n]),
+      id,
+      endDate: new Date(0),
+      UserProgress: [
+        { userId: 'field', progressRole: 'PETUGAS', _count: { samples: n } },
+        ...assigned.map((userId) => ({
+          userId,
+          progressRole: 'PENGAWAS',
+          _count: { samples: 9 },
+        })),
+      ],
+    },
+  });
+  db.iku.findMany = async () => [
+    {
+      ...ik,
+      items: [
+        {
+          team: teams[0],
+          teamId: 'a',
+          employees: [
+            person('x'),
+            person('y'),
+            person('z', 'User'),
+            person('field'),
+          ],
+          links: [link('1', 5, ['x', 'x', 'z']), link('2', 4, ['y'])],
+        },
+        {
+          team: teams[1],
+          teamId: 'b',
+          employees: [],
+          links: [link('3', 5, ['x'])],
+        },
+      ],
+    },
+  ];
+  const [iku] = (await resolver.annualIndicators(ctx, 2027)).indicators;
+  expect(iku.percent).toBe(66.67);
+  expect(totals(iku.items[0].activities).percent).toBe(50);
+  expect(
+    iku.items[0].employees.map((e) => totals(e.activities).percent),
+  ).toEqual([100, 0, null, 50]);
+  expect(iku.items[0].employees[0].activities).toHaveLength(1);
+  expect(db.iku.findMany).toBeDefined();
+});
+test('Data pegawai harus berperan utama Pengawas dan ketua hanya mengelola timnya', async () => {
+  const { db, ctx, resolver } = fixture('User');
+  const input = { employeeId: 's', name: 'A', ikiId: 'i' };
+  db.employeeIki = {
+    create: jest.fn(async () => ({ id: 'e' })),
+    findUnique: async () => ({ iki: { teamId: 'b', iku: { year: 2027 } } }),
+  };
+  await expect(resolver.saveEmployeeIki(ctx, input)).rejects.toThrow(/utama/);
+  db.user.findUnique = async () => ({ primaryRole: 'Supervisor', roles: [] });
+  await expect(resolver.saveEmployeeIki(ctx, input)).resolves.toBe('e');
+  await expect(
+    resolver.saveEmployeeIki(ctx, { ...input, id: 'e' }),
+  ).rejects.toThrow(/wewenang/);
+  await expect(resolver.deleteEmployeeIki(ctx, 'e')).rejects.toThrow(
+    /wewenang/,
+  );
+  db.iki.findUnique = async () => ({
+    teamId: 'a',
+    _count: { employees: 1, links: 0 },
+  });
+  await expect(resolver.deleteIki(ctx, 'i')).rejects.toThrow(/IKI Pegawai/);
+});
+
+describe('Impor indikator', () => {
+  const row = {
+    row: 4,
+    code: 'iku 1',
+    target: 80,
+    name: 'Survei',
+    outcome: 'Sasaran',
+    objective: 'Tujuan',
+  };
+  test('IKU divalidasi sekaligus sebelum disimpan', async () => {
+    const { db, ctx, resolver } = fixture();
+    db.iku.findMany = async () => [];
+    db.iku.createMany = jest.fn(async () => ({ count: 1 }));
+    const run = (extra: any[]) =>
+      resolver.importIndicators(ctx, 2027, 'IKU', [row, ...extra]);
+    await expect(run([{ ...row, row: 5, code: 'IKU 1' }])).rejects.toThrow(
+      /baris 5/,
+    );
+    await expect(
+      run([{ ...row, row: 5, code: 'IKU 2', target: 101 }]),
+    ).rejects.toThrow(/baris 5/);
+    expect(db.iku.createMany).not.toHaveBeenCalled();
+    await expect(run([])).resolves.toBe(1);
+    expect(db.iku.createMany.mock.calls[0][0].data[0]).toMatchObject({
+      year: 2027,
+      code: 'IKU 1',
+      createdBy: 'me',
+    });
+    db.iku.findMany = async () => [{ code: 'IKU 1' }];
+    await expect(run([])).rejects.toThrow(/terdaftar/);
+  });
+  test('IKI Ketua Tim menolak IKU tahun lain dan tim tanpa akses', async () => {
+    const { db, ctx, resolver } = fixture('User');
+    db.iku.findMany = async () => [{ id: 'k' }];
+    db.iki.findMany = async () => [];
+    db.iki.createMany = jest.fn(async () => ({ count: 1 }));
+    const run = (teamId: string, ikuId: string) =>
+      resolver.importIndicators(ctx, 2027, 'IKI', [
+        { row: 4, name: 'Survei', teamId, ikuId },
+      ]);
+    await expect(run('b', 'k')).rejects.toThrow(/wewenang/);
+    await expect(run('a', 'lain')).rejects.toThrow(/tahun/);
+    await expect(run('a', 'k')).resolves.toBe(1);
+    expect(db.iki.createMany).toHaveBeenCalledTimes(1);
+  });
+  test('IKI Pegawai memeriksa induk, peran utama dan duplikat', async () => {
+    const { db, ctx, resolver } = fixture();
+    db.iki.findMany = async () => [{ id: 'i', ikuId: 'k', employees: [] }];
+    db.user.findMany = jest.fn(async () => [{ id: 'p' }]);
+    db.employeeIki = { createMany: jest.fn(async () => ({ count: 1 })) };
+    const r = {
+      row: 4,
+      ikiId: 'i',
+      ikuId: 'k',
+      employeeId: 'p',
+      name: 'Survei',
+    };
+    const run = (rows: (typeof r)[]) =>
+      resolver.importIndicators(ctx, 2027, 'IKI Pegawai', rows);
+    await expect(run([{ ...r, ikuId: 'x' }])).rejects.toThrow(/cocok/);
+    await expect(run([{ ...r, employeeId: 'x' }])).rejects.toThrow(/Pengawas/);
+    await expect(run([r, { ...r, row: 5, name: 'lain' }])).rejects.toThrow(
+      /ganda/,
+    );
+    expect(db.employeeIki.createMany).not.toHaveBeenCalled();
+    await expect(run([r])).resolves.toBe(1);
+    expect(db.user.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { primaryRole: 'Supervisor' } }),
+    );
+  });
 });

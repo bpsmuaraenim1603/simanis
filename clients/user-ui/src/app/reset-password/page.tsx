@@ -1,10 +1,11 @@
 import ResetPassword from "@/src/shared/Auth/ResetPassword";
 
 type PageProps = {
-  searchParams?: { verify?: string };
+  searchParams: Promise<{ verify?: string | string[] }>;
 };
 
-export default function Page({ searchParams }: PageProps) {
-  const token = searchParams?.verify ?? "";
+export default async function Page({ searchParams }: PageProps) {
+  const { verify } = await searchParams;
+  const token = typeof verify === "string" ? verify : "";
   return <ResetPassword activationToken={token} />;
 }

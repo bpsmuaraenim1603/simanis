@@ -13,10 +13,14 @@ import {
   ArrowLeft,
   ArrowRight,
 } from "lucide-react";
+import IndicatorUpload from "./IndicatorUpload";
 import Link from "next/link";
 import toast from "react-hot-toast";
 import {
   ANNUAL_INDICATORS,
+  SAVE_EMPLOYEE,
+  DELETE_EMPLOYEE,
+  type EmployeeIki,
   SAVE_IKU,
   SAVE_IKI,
   DELETE_IKU,
@@ -46,7 +50,7 @@ const currentYear = () =>
     new Intl.DateTimeFormat("en", { year: "numeric", timeZone: "Asia/Jakarta" }).format(new Date()),
   );
 type Draft = {
-  kind: "IKU" | "IKI";
+  kind: "IKU" | "IKI" | "IKI Pegawai";
   id?: string;
   code: string;
   name: string;
@@ -55,6 +59,8 @@ type Draft = {
   target: string;
   teamId: string;
   ikuId: string;
+  ikiId: string;
+  employeeId: string;
   locked: boolean;
 };
 
@@ -66,9 +72,6 @@ function Progress({ item }: { item: Iku }) {
     <div className="min-w-32 space-y-1">
       <div className="flex items-center justify-between gap-3">
         <b className={reached ? "text-emerald-700" : "text-blue-700"}>{text(item.percent)}%</b>
-        <span className="text-xs text-slate-600">
-          {item.completed}/{item.total}
-        </span>
       </div>
       <div className="h-2 rounded-full bg-slate-200">
         <div
@@ -79,6 +82,10 @@ function Progress({ item }: { item: Iku }) {
       <div className="text-xs text-slate-600">Target {text(item.target)}%</div>
     </div>
   );
+}
+function percentage(activities: Activity[]) {
+  if (!activities.length) return "—";
+  return text((100 * activities.filter((a) => a.complete).length) / activities.length) + "%";
 }
 function Details({ item }: { item: Iki }) {
   return (
@@ -120,7 +127,7 @@ function Details({ item }: { item: Iki }) {
 
 export default function IndicatorsPage() {
   const [year, setYear] = useState(currentYear);
-  const [tab, setTab] = useState<"IKU" | "IKI">("IKU");
+  const [tab, setTab] = useState<"IKU" | "IKI" | "IKI Pegawai">("IKU");
   const [search, setSearch] = useState("");
   const [parent, setParent] = useState("");
   const [expanded, setExpanded] = useState("");
@@ -135,6 +142,8 @@ export default function IndicatorsPage() {
     fetchPolicy: "network-only",
     pollInterval: 60000,
   });
+  const [saveEmployee] = useMutation(SAVE_EMPLOYEE);
+  const [removeEmployee] = useMutation(DELETE_EMPLOYEE);
   const [saveIku] = useMutation(SAVE_IKU);
   const [saveIki] = useMutation(SAVE_IKI);
   const [removeIku] = useMutation(DELETE_IKU);
@@ -152,26 +161,40 @@ export default function IndicatorsPage() {
     ({ iku, iki }) =>
       (!parent || parent === iku.id) && find(iku.code, iku.name, iki.name, iki.team, iki.chief),
   );
-  const total = list.reduce((n, i) => n + i.total, 0),
-    done = list.reduce((n, i) => n + i.completed, 0);
-  function switchTab(next: "IKU" | "IKI", id = "") {
+  const staffTab = tab === "IKI Pegawai";
+  const supervisors = board?.supervisors ?? [];
+  const editableParents = all.filter(({ iki }) => iki.editable);
+  const employees = all.flatMap(({ iku, iki }) =>
+    iki.employees.map((employee) => ({ iku, iki, employee })),
+  );
+  const rows: { iku: Iku; iki: Iki; employee?: EmployeeIki }[] = staffTab
+    ? employees.filter(
+        ({ iku, iki, employee }) =>
+          (!parent || parent === iki.id) &&
+          find(iku.code, iku.name, iki.name, iki.team, iki.chief, employee.name, employee.employee),
+      )
+    : children;
+  function switchTab(next: "IKU" | "IKI" | "IKI Pegawai", id = "") {
     setTab(next);
     setParent(id);
     setExpanded("");
     setSearch("");
   }
-  function edit(iku?: Iku, iki?: Iki) {
+  function edit(iku?: Iku, iki?: Iki, employee?: EmployeeIki) {
     setDraft({
       kind: tab,
-      id: tab === "IKU" ? iku?.id : iki?.id,
+      id: staffTab ? employee?.id : tab === "IKU" ? iku?.id : iki?.id,
       code: iku?.code ?? "",
-      name: (tab === "IKU" ? iku?.name : iki?.name) ?? "",
+      name: (staffTab ? employee?.name : tab === "IKU" ? iku?.name : iki?.name) ?? "",
       objective: iku?.objective ?? "",
       outcome: iku?.outcome ?? "",
       target: iku ? String(iku.target) : "",
       teamId: iki?.teamId ?? (teams.length === 1 ? teams[0].id : ""),
       ikuId: iku?.id ?? parent,
-      locked: !!iki?.activities.length,
+      ikiId:
+        iki?.id ?? (staffTab && editableParents.some((p) => p.iki.id === parent) ? parent : ""),
+      employeeId: employee?.employeeId ?? "",
+      locked: !!(iki?.activities.length || iki?.employees.length),
     });
   }
   async function save(e: FormEvent) {
@@ -186,9 +209,13 @@ export default function IndicatorsPage() {
             input: { id, name, code, objective, outcome, target: Number(target), year },
           },
         });
+      else if (kind === "IKI Pegawai")
+        await saveEmployee({
+          variables: { input: { id, name, ikiId: draft.ikiId, employeeId: draft.employeeId } },
+        });
       else await saveIki({ variables: { input: { id, name, teamId, ikuId } } });
       setDraft(null);
-      switchTab(kind, kind === "IKI" && parent ? ikuId : "");
+      switchTab(kind, parent ? (staffTab ? draft.ikiId : ikuId) : "");
       toast.success(kind + " tersimpan.");
       await refetch();
     } catch (err) {
@@ -201,7 +228,7 @@ export default function IndicatorsPage() {
     if (busy || !window.confirm("Hapus " + tab + " “" + label + "”?")) return;
     setBusy(true);
     try {
-      const mutate = tab === "IKU" ? removeIku : removeIki;
+      const mutate = staffTab ? removeEmployee : tab === "IKU" ? removeIku : removeIki;
       await mutate({ variables: { id } });
       setExpanded("");
       toast.success(tab + " dihapus.");
@@ -212,13 +239,30 @@ export default function IndicatorsPage() {
       setBusy(false);
     }
   }
-  function actions(iku: Iku, iki?: Iki) {
+  function actions(iku: Iku, iki?: Iki, employee?: EmployeeIki) {
     const item = iki ?? iku;
-    const reason = iki ? iki.activities.length + " kegiatan" : iku.items.length + " IKI";
-    const linked = iki ? iki.activities.length : iku.items.length;
+    const record = employee ?? item;
+    const reason = iki
+      ? [
+          iki.activities.length && iki.activities.length + " kegiatan",
+          iki.employees.length && iki.employees.length + " IKI Pegawai",
+        ]
+          .filter(Boolean)
+          .join(" dan ")
+      : iku.items.length + " IKI";
+    const linked = employee
+      ? false
+      : iki
+        ? iki.activities.length || iki.employees.length
+        : iku.items.length;
     return item.editable ? (
       <div className="flex flex-wrap gap-1">
-        <button type="button" disabled={busy} className={secondary} onClick={() => edit(iku, iki)}>
+        <button
+          type="button"
+          disabled={busy}
+          className={secondary}
+          onClick={() => edit(iku, iki, employee)}
+        >
           <Pencil size={14} />
           Edit
         </button>
@@ -226,7 +270,7 @@ export default function IndicatorsPage() {
           type="button"
           className={secondary + " text-red-700"}
           disabled={busy || !!linked}
-          onClick={() => remove(item.id, item.name)}
+          onClick={() => remove(record.id, record.name)}
           title={linked ? "Masih terhubung dengan " + reason : "Hapus"}
         >
           <Trash2 size={14} />
@@ -244,12 +288,14 @@ export default function IndicatorsPage() {
     setExpanded(expanded === id ? "" : id);
   }
   const update = (v: Partial<Draft>) => setDraft((d) => d && { ...d, ...v });
-  const count = tab === "IKU" ? matches.length : children.length;
-  const disabled = tab === "IKI" && (!list.length || !teams.length);
+  const count = tab === "IKU" ? matches.length : rows.length;
+  const disabled = staffTab
+    ? !editableParents.length || !supervisors.length
+    : tab === "IKI" && (!list.length || !teams.length);
   return (
     <main className="mx-auto max-w-screen-2xl space-y-4 px-3 py-6 text-slate-800 sm:px-6">
       <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-orange-50 p-4 shadow-sm">
-        <h1 className="text-xl font-bold">IKU dan IKI Ketua Tim</h1>
+        <h1 className="text-xl font-bold">IKU dan IKI</h1>
         <div className="flex items-center gap-2">
           <button
             className={secondary}
@@ -313,14 +359,13 @@ export default function IndicatorsPage() {
             <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
               <b>{list.length} IKU</b>
               <b>{all.length} IKI Ketua Tim</b>
-              <b>
-                {done} dari {total} kegiatan terhubung selesai
-              </b>
+              <b>{employees.length} IKI Pegawai</b>
             </div>
             <p className="mt-2 text-sm text-slate-600">
-              Capaian setiap IKU adalah persentase kegiatan selesai dari seluruh kegiatan yang
-              terhubung pada tahun mulai {year}. Kegiatan selesai jika waktu akhirnya sudah tercapai
-              dan sampel selesai dicacah mencapai 100% target. Data diperbarui setiap menit.
+              Capaian dihitung dari kegiatan yang dimulai pada {year} untuk setiap indikator. IKI
+              Pegawai hanya mencakup kegiatan yang diikuti pegawai berperan utama Pengawas di bawah
+              IKI Ketua Tim terkait. Kegiatan selesai jika waktu akhirnya sudah tercapai dan sampel
+              selesai dicacah mencapai 100% target. Data diperbarui setiap menit.
             </p>
             {board.unlinked > 0 && (
               <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
@@ -334,7 +379,7 @@ export default function IndicatorsPage() {
           </section>
           <section className="overflow-hidden rounded-xl border bg-white shadow-sm">
             <div className="flex flex-wrap gap-2 border-b px-4 pt-2">
-              {(["IKU", "IKI"] as const).map((t) => (
+              {(["IKU", "IKI", "IKI Pegawai"] as const).map((t) => (
                 <button
                   key={t}
                   aria-pressed={tab === t}
@@ -346,7 +391,7 @@ export default function IndicatorsPage() {
                       : "border-transparent text-slate-500")
                   }
                 >
-                  {t === "IKU" ? "IKU" : "IKI Ketua Tim"}
+                  {t === "IKI" ? "IKI Ketua Tim" : t}
                 </button>
               ))}
             </div>
@@ -361,11 +406,28 @@ export default function IndicatorsPage() {
                   placeholder={
                     tab === "IKU"
                       ? "Cari kode, indikator, tujuan, atau sasaran"
-                      : "Cari IKI, ketua, tim, atau IKU"
+                      : staffTab
+                        ? "Cari pegawai, IKI, tim, atau IKU"
+                        : "Cari IKI, ketua, tim, atau IKU"
                   }
                   aria-label="Cari indikator"
                 />
               </label>
+              {staffTab && (
+                <select
+                  className={field + " max-w-xs"}
+                  aria-label="Filter IKI Ketua Tim"
+                  value={parent}
+                  onChange={(e) => setParent(e.target.value)}
+                >
+                  <option value="">Semua IKI Ketua Tim</option>
+                  {all.map(({ iku, iki }) => (
+                    <option key={iki.id} value={iki.id}>
+                      {iku.code} · {iki.team} — {iki.name}
+                    </option>
+                  ))}
+                </select>
+              )}
               {tab === "IKI" && (
                 <select
                   className={field + " max-w-xs"}
@@ -381,16 +443,32 @@ export default function IndicatorsPage() {
                   ))}
                 </select>
               )}
+              <IndicatorUpload
+                key={tab + year}
+                level={tab}
+                year={year}
+                disabled={busy}
+                canUpload={!disabled}
+                refresh={async () => {
+                  const result = await refetch({ year });
+                  return result.data.annualIndicators;
+                }}
+                onSaved={() => switchTab(tab)}
+              />
               <button className={primary} disabled={busy || disabled} onClick={() => edit()}>
                 <Plus size={17} />
-                Tambah {tab === "IKI" ? "IKI Ketua Tim" : "IKU"}
+                Tambah {tab === "IKI" ? "IKI Ketua Tim" : tab}
               </button>
             </div>
             {disabled && (
               <p className="px-4 pb-4 text-sm text-amber-800">
-                {!list.length
-                  ? "Tambahkan IKU untuk tahun ini terlebih dahulu."
-                  : "Daftarkan tim dan ketuanya di Manajemen Tim terlebih dahulu."}
+                {staffTab
+                  ? !editableParents.length
+                    ? "Daftarkan IKI Ketua Tim pada tim yang Anda kelola terlebih dahulu."
+                    : "Belum ada pegawai dengan peran utama Pengawas."
+                  : !list.length
+                    ? "Tambahkan IKU untuk tahun ini terlebih dahulu."
+                    : "Daftarkan tim dan ketuanya di Manajemen Tim terlebih dahulu."}
               </p>
             )}
             <div className="max-h-[62vh] overflow-auto">
@@ -406,7 +484,22 @@ export default function IndicatorsPage() {
                           "IKI",
                           "Aksi",
                         ]
-                      : ["IKU", "IKI Ketua Tim", "Tim dan ketua", "Kegiatan selesai", "Aksi"]
+                      : staffTab
+                        ? [
+                            "IKU dan IKI Ketua Tim",
+                            "IKI Pegawai",
+                            "Pegawai dan tim",
+                            "Kegiatan selesai",
+                            "Aksi",
+                          ]
+                        : [
+                            "IKU",
+                            "IKI Ketua Tim",
+                            "Tim dan ketua",
+                            "Kegiatan selesai",
+                            "IKI Pegawai",
+                            "Aksi",
+                          ]
                     ).map((c) => (
                       <th key={c}>{c}</th>
                     ))}
@@ -438,41 +531,60 @@ export default function IndicatorsPage() {
                           </tr>
                         </Fragment>
                       ))
-                    : children.map(({ iku, iki }) => (
-                        <Fragment key={iki.id}>
-                          <tr className="hover:bg-slate-50">
-                            <td className="max-w-xs">
-                              <b className="block text-blue-800">{iku.code}</b>
-                              {iku.name}
-                            </td>
-                            <td className="max-w-sm">{iki.name}</td>
-                            <td>
-                              <b>{iki.team}</b>
-                              <br />
-                              {iki.chief}
-                            </td>
-                            <td>
-                              <button
-                                className={secondary}
-                                aria-expanded={expanded === iki.id}
-                                onClick={() => toggle(iki.id)}
-                              >
-                                {iki.activities.filter((a) => a.complete).length}/
-                                {iki.activities.length}
-                                <ChevronDown size={16} />
-                              </button>
-                            </td>
-                            <td>{actions(iku, iki)}</td>
-                          </tr>
-                          {expanded === iki.id && (
-                            <tr className="bg-slate-50">
-                              <td colSpan={5}>
-                                <Details item={iki} />
+                    : rows.map(({ iku, iki, employee }) => {
+                        const detail = employee
+                          ? { ...iki, ...employee, chief: employee.employee }
+                          : iki;
+                        return (
+                          <Fragment key={detail.id}>
+                            <tr className="hover:bg-slate-50">
+                              <td className="max-w-xs">
+                                <b className="block text-blue-800">{iku.code}</b>
+                                {employee ? iki.name : iku.name}
                               </td>
+                              <td className="max-w-sm">{detail.name}</td>
+                              <td>
+                                <b>{employee ? employee.employee : iki.team}</b>
+                                <br />
+                                {employee ? iki.team : iki.chief}
+                              </td>
+                              <td>
+                                <button
+                                  className={secondary}
+                                  aria-expanded={expanded === detail.id}
+                                  onClick={() => toggle(detail.id)}
+                                  title={
+                                    detail.activities.length
+                                      ? "Lihat rincian kegiatan"
+                                      : "Belum ada kegiatan"
+                                  }
+                                >
+                                  {percentage(detail.activities)}
+                                  <ChevronDown size={16} />
+                                </button>
+                              </td>
+                              {!employee && (
+                                <td>
+                                  <button
+                                    className={secondary}
+                                    onClick={() => switchTab("IKI Pegawai", iki.id)}
+                                  >
+                                    {iki.employees.length} IKI Pegawai
+                                  </button>
+                                </td>
+                              )}
+                              <td>{actions(iku, iki, employee)}</td>
                             </tr>
-                          )}
-                        </Fragment>
-                      ))}
+                            {expanded === detail.id && (
+                              <tr className="bg-slate-50">
+                                <td colSpan={employee ? 5 : 6}>
+                                  <Details item={detail} />
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
+                        );
+                      })}
                 </tbody>
               </table>
               {!count && (
@@ -500,8 +612,8 @@ export default function IndicatorsPage() {
           >
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-bold">
-                {draft.id ? "Edit" : "Tambah"} {draft.kind === "IKI" ? "IKI Ketua Tim" : "IKU"} ·{" "}
-                {year}
+                {draft.id ? "Edit" : "Tambah"} {draft.kind === "IKI" ? "IKI Ketua Tim" : draft.kind}{" "}
+                · {year}
               </h2>
               <button
                 type="button"
@@ -562,6 +674,45 @@ export default function IndicatorsPage() {
                   />
                 </label>
               </>
+            ) : draft.kind === "IKI Pegawai" ? (
+              <>
+                <label className="block">
+                  IKI Ketua Tim
+                  <select
+                    className={field}
+                    required
+                    value={draft.ikiId}
+                    onChange={(e) => update({ ikiId: e.target.value })}
+                  >
+                    <option value="">Pilih IKI Ketua Tim</option>
+                    {editableParents.map(({ iku, iki }) => (
+                      <option key={iki.id} value={iki.id}>
+                        {iku.code} · {iki.team} · {iki.chief} — {iki.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block">
+                  Pegawai
+                  <select
+                    className={field}
+                    required
+                    value={draft.employeeId}
+                    onChange={(e) => update({ employeeId: e.target.value })}
+                  >
+                    <option value="">Pilih pegawai dengan peran utama Pengawas</option>
+                    {supervisors.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="text-xs text-slate-600">
+                  Kegiatan mengikuti penugasan pegawai secara otomatis. Perubahan pilihan akan
+                  menghitung ulang capaian.
+                </p>
+              </>
             ) : (
               <>
                 <label className="block">
@@ -600,13 +751,17 @@ export default function IndicatorsPage() {
                 </label>
                 {draft.locked && (
                   <p className="text-xs text-amber-800">
-                    IKU dan tim terkunci selama IKI digunakan kegiatan.
+                    IKU dan tim terkunci saat IKI terhubung dengan kegiatan atau IKI Pegawai.
                   </p>
                 )}
               </>
             )}
             <label className="block">
-              {draft.kind === "IKU" ? "Indikator kinerja" : "IKI Ketua Tim"}
+              {draft.kind === "IKU"
+                ? "Indikator kinerja"
+                : draft.kind === "IKI"
+                  ? "IKI Ketua Tim"
+                  : "IKI Pegawai"}
               <textarea
                 required
                 rows={3}

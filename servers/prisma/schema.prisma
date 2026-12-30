@@ -167,6 +167,7 @@ model User {
   villageId    String
   village      Village @relation(fields: [villageId], references: [id])
 
+  employeeIndicators EmployeeIki[]
   UPUser    UserProgress[] @relation("UserProgress_User")
   JobLetter JobLetter[]
   SubmitSPJ SubmitSPJ[]
@@ -421,6 +422,7 @@ model Iki {
   iku      Iku @relation(fields: [ikuId], references: [id], onDelete: Restrict)
   team     SurveyActivity @relation(fields: [teamId], references: [id], onDelete: Restrict)
   links    ActivityIki[]
+  employees EmployeeIki[]
 
   @@unique([ikuId, teamId, name])
   @@index([teamId])
@@ -433,4 +435,16 @@ model ActivityIki {
   iki        Iki @relation(fields: [ikiId], references: [id], onDelete: Restrict)
 
   @@index([ikiId])
+}
+
+model EmployeeIki {
+  id         String @id @default(uuid())
+  name       String
+  ikiId      String
+  employeeId String
+  iki        Iki @relation(fields: [ikiId], references: [id], onDelete: Restrict)
+  employee   User @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@unique([ikiId, employeeId])
+  @@index([employeeId])
 }
