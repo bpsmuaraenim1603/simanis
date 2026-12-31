@@ -36,6 +36,7 @@ export const GET_USER_PROGRESS_BY_ID = gql`
         status
         photoPolicy
         photosArchived
+        archiveState
         startDate
         endDate
         sampleType

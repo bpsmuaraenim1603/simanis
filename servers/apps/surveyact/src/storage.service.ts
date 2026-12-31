@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
 @Injectable()
@@ -36,6 +36,80 @@ export class StorageService {
       return parts.slice(2).join('/');
     } catch {
       return null;
+    }
+  }
+
+  async removeActivityDocuments(
+    id: string,
+    letters: (string | null)[],
+    spjs: (string | null)[],
+  ) {
+    const groups = [
+      {
+        bucket: process.env.SUPABASE_JL_BUCKET || 'jobletter-docs',
+        prefix: 'jobletter',
+        files: letters,
+      },
+      {
+        bucket: process.env.SUPABASE_SPJ_BUCKET || 'spj-docs',
+        prefix: 'spj',
+        files: spjs,
+      },
+    ].map(({ bucket, prefix, files }) => {
+      const paths = new Set<string>();
+      for (const file of files) {
+        if (!file) continue;
+        if (
+          /^https?:\/\//i.test(file) &&
+          new URL(file).origin !== new URL(process.env.SUPABASE_URL!).origin
+        )
+          continue;
+        const key = this.toObjectPath(bucket, file.split('?')[0]);
+        if (
+          !key ||
+          !key.startsWith(prefix + '/' + id + '/') ||
+          !/^[\w.-]+\/[\w.-]+$/.test(
+            key.slice(prefix.length + id.length + 2),
+          ) ||
+          key.split('/').some((p) => p === '.' || p === '..')
+        )
+          throw new BadRequestException(
+            'Lokasi dokumen tidak sesuai kegiatan. Periksa berkas sebelum menghapus.',
+          );
+        paths.add(key);
+      }
+      return { bucket, keys: Array.from(paths) };
+    });
+    try {
+      for (const { bucket, keys } of groups) {
+        if (!keys.length) continue;
+        const store = this.sb.storage.from(bucket);
+        for (let i = 0; i < keys.length; i += 100) {
+          const batch = keys.slice(i, i + 100);
+          const { data, error } = await store.remove(batch);
+          if (error) throw error;
+          const removed = new Set(data?.map((row) => row.name));
+          for (const key of batch) {
+            if (removed.has(key)) continue;
+            // An earlier attempt may already have deleted this file.
+            const slash = key.lastIndexOf('/');
+            const name = key.slice(slash + 1);
+            const result = await store.list(key.slice(0, slash), {
+              search: name,
+              limit: 1,
+            });
+            if (result.error || !result.data || result.data.length)
+              throw new Error('Berkas belum terhapus.');
+          }
+        }
+      }
+    } catch (error) {
+      this.logger.warn(
+        'Penghapusan dokumen kegiatan terhenti: ' + String(error),
+      );
+      throw new BadRequestException(
+        'Pembersihan dokumen di Storage gagal. Data kegiatan dipertahankan. Sebagian berkas mungkin sudah terhapus. Periksa penyimpanan dan coba lagi.',
+      );
     }
   }
 

@@ -130,6 +130,8 @@ model ActivityPhotos {
   nextAttempt DateTime?
   failed Boolean @default(false)
   archivedAt DateTime?
+  archiveDeleteStartedAt DateTime?
+  archiveDeletedAt DateTime?
 }
 
 model SubSurveyActivity {

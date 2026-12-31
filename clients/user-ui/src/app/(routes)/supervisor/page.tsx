@@ -1,4 +1,5 @@
 "use client";
+import { downloadActivityZip } from "@/src/utils/downloadActivityZip";
 
 import React, { useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
@@ -60,6 +61,7 @@ type UserProgressRow = {
   subSurveyActivity?: {
     photoPolicy?: string;
     photosArchived?: boolean;
+    archiveState?: string;
     id: string;
     name?: string | null;
     activityType?: string | null;
@@ -218,7 +220,8 @@ export default function SupervisorManagePage() {
   async function downloadActivityPhotos() {
     try {
       const {data} = await downloadZip({variables:{activityId: subSurveyActivityId}});
-      window.location.assign(data.downloadSurveyPhotos);
+      await downloadActivityZip(data.downloadSurveyPhotos);
+      toast("Segera unggah ZIP ke Drive kantor dan pastikan seluruh foto dapat dibuka.", {duration:7000});
     } catch (e:any) {
       toast.error(e.message || "Gagal mengunduh ZIP.");
     }
@@ -694,7 +697,11 @@ export default function SupervisorManagePage() {
           <div>
             <div className="flex items-center justify-between gap-2">
               <div className="text-base font-bold">Daftar Blok</div>
-              {selectedSub?.photosArchived ? (
+              {selectedSub?.archiveState === "DIHAPUS" ? (
+                <span className="text-xs">Arsip dihapus dari SIMANIS. Gunakan salinan di Drive kantor.</span>
+              ) : selectedSub?.archiveState === "PENGHAPUSAN" ? (
+                <span className="text-xs">Penghapusan arsip belum selesai.</span>
+              ) : selectedSub?.photosArchived ? (
                 <button type="button" disabled={downloadingZip} onClick={downloadActivityPhotos}
                   className="rounded-md bg-blue-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-60">
                   Unduh ZIP ({selectedSub.archivedCount} foto)
@@ -1082,7 +1089,9 @@ export default function SupervisorManagePage() {
                               </div>
                             </div>
 
-                            {currentUP?.subSurveyActivity?.photosArchived ? <p>Foto diarsipkan di kegiatan.</p> :
+                            {currentUP?.subSurveyActivity?.archiveState === "DIHAPUS" ? <p>Gunakan salinan arsip di Drive kantor.</p> :
+                              currentUP?.subSurveyActivity?.archiveState === "PENGHAPUSAN" ? <p>Penghapusan arsip belum selesai.</p> :
+                              currentUP?.subSurveyActivity?.photosArchived ? <p>Foto diarsipkan di kegiatan.</p> :
                               (currentUP?.subSurveyActivity?.photoPolicy !== "TIDAK_PERLU" || activeSample.photoSignedUrl) && (
                             <div className="text-sm">
                               <div className="text-xs text-gray-500 mb-2">
@@ -1109,7 +1118,7 @@ export default function SupervisorManagePage() {
                                 const canApprove =
                                   activeSample.cacahStatus === "Selesai" &&
                                   (currentUP?.subSurveyActivity?.photoPolicy !== "WAJIB" ||
-                                    !!activeSample.photoPath || !!activeSample.photoCapturedAt && !!currentUP?.subSurveyActivity?.photosArchived);
+                                    !!activeSample.photoPath || !!activeSample.photoCapturedAt && (!!currentUP?.subSurveyActivity?.photosArchived || !!currentUP?.subSurveyActivity?.archiveState));
                                 return (
                                   <div className="flex flex-wrap gap-2">
                                     <button

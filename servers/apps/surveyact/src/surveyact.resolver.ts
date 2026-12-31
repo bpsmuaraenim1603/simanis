@@ -70,7 +70,7 @@ import {
 } from '@prisma/client';
 import { UserType } from '../../users/src/types/users.types';
 import { FileUpload, GraphQLUpload } from 'graphql-upload-ts';
-import { DeleteByIdInput, DeleteResult } from './dto/delete.input';
+import { DeletionPreview, DeleteByIdInput, DeleteResult } from './dto/delete.input';
 import { BulkUserProgressResult } from './dto/bulk-userprogress.dto';
 import { Public } from './decorators/public.decorator';
 import { Roles } from './decorators/roles.decorator';
@@ -288,6 +288,16 @@ export class SurveyActivityResolver {
   @Mutation(() => Boolean)
   deleteSurveyOriginalPhotos(@Args('activityId') id:string, @Args('digest') digest:string, @Context() ctx:any) {
     return this.service.deleteOriginalPhotos(id,ctx.req.user?.id,digest);
+  }
+
+  @Mutation(() => Boolean)
+  deleteSurveyPhotoArchive(
+    @Args('activityId') id: string,
+    @Args('digest') digest: string,
+    @Args('driveConfirmed', { type: () => Boolean }) driveConfirmed: boolean,
+    @Context() ctx: any,
+  ) {
+    return this.service.deletePhotoArchive(id,ctx.req.user?.id,digest,driveConfirmed);
   }
 
   @Mutation(() => String)
@@ -508,21 +518,35 @@ export class SurveyActivityResolver {
     return this.service.listIssueCommentsByContent(contentId);
   }
 
+  @Query(() => DeletionPreview)
+  @UseGuards(RolesGuard)
+  @Roles(Role.Admin, Role.Superadmin, Role.Keuangan)
+  surveyTeamDeletionPreview(@Args('id') id: string) {
+    return this.service.teamDeletionPreview(id);
+  }
+
+  @Query(() => DeletionPreview)
+  surveyActivityDeletionPreview(@Args('id') id: string, @Context() ctx: any) {
+    return this.service.activityDeletionPreview(id, ctx.req.user.id);
+  }
+
   @Mutation(() => DeleteResult)
   @UseGuards(RolesGuard)
   @Roles(Role.Admin, Role.Superadmin, Role.Keuangan)
   async deleteSurveyActivity(
     @Args('input') input: DeleteByIdInput,
+    @Args('revision') revision: string,
   ): Promise<DeleteResult> {
-    return this.service.deleteSurveyActivity(input);
+    return this.service.deleteSurveyActivity(input, revision);
   }
 
   @Mutation(() => DeleteResult)
   async deleteSubSurveyActivity(
     @Args('input') input: DeleteByIdInput,
+    @Args('revision') revision: string,
     @Context() ctx: any,
   ): Promise<DeleteResult> {
-    return this.service.deleteSubSurveyActivity(input, ctx.req.user.id);
+    return this.service.deleteSubSurveyActivity(input, ctx.req.user.id, revision);
   }
 
   @Mutation(() => DeleteResult)

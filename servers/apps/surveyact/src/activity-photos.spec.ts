@@ -1,5 +1,6 @@
 import {
   processQueue,
+  deleteArchive,
   requestArchive,
   deleteOriginals,
   archiveState,
@@ -25,6 +26,12 @@ function fixture() {
     };
   });
   const bucket = {
+    list: async (dir: string, { offset, limit }: any) => ({
+      data: [...files.keys()]
+        .filter((k) => k.startsWith(dir + '/'))
+        .slice(offset, offset + limit)
+        .map((k) => ({ name: k.slice(dir.length + 1) })),
+    }),
     exists: async (key: string) => ({ data: files.has(key) }),
     download: jest.fn(async (key: string) => ({
       data: new Blob([new Uint8Array(files.get(key)!)]),
@@ -69,6 +76,7 @@ function fixture() {
       update: async ({ data }: any) => Object.assign(config, data),
     },
     userSample: {
+      count: async () => 0,
       findMany: jest.fn(async () => samples),
       updateMany: jest.fn(async () => ({ count: samples.length })),
     },
@@ -166,7 +174,7 @@ test('manual dibatasi untuk pengelola kegiatan selesai, antrean tidak ganda', as
   await expect(ask('other')).rejects.toThrow();
   await expect(ask('chief')).resolves.toMatch(/dijadwalkan/);
   await expect(ask('chief')).resolves.toMatch(/antrean/);
-  await f.run();
+  await processMock(f);
   await expect(ask('chief')).resolves.toMatch(/sudah tersedia/);
   expect(f.bucket.upload).toHaveBeenCalledTimes(1);
 });
@@ -207,7 +215,11 @@ test('ZIP hilang terus ditandai sampai dipulihkan ke lokasi yang sama', async ()
 });
 
 async function processMock(f: ReturnType<typeof fixture>) {
-  f.db.activityPhotos.findMany = async () => [{ activityId: 'activity' }];
+  f.db.activityPhotos.findMany = async ({ where }: any) =>
+    !f.config().failed &&
+    f.config().nextAttempt?.getTime() === where.nextAttempt.getTime()
+      ? [{ activityId: 'activity' }]
+      : [];
   await processQueue(f.db, f.sb);
 }
 
@@ -232,7 +244,11 @@ test('hanya transisi baru yang mengantrekan ZIP dan pekerja memprosesnya', async
   expect(f.config()).toBeNull();
   await queuePhotos(f.db, 'activity', 'SELESAI', 'BERJALAN');
   expect(f.config().nextAttempt).toBeInstanceOf(Date);
-  f.db.activityPhotos.findMany = async () => [{ activityId: 'activity' }];
+  f.db.activityPhotos.findMany = async ({ where }: any) =>
+    !f.config().failed &&
+    f.config().nextAttempt?.getTime() === where.nextAttempt.getTime()
+      ? [{ activityId: 'activity' }]
+      : [];
 
   await processQueue(f.db, f.sb);
   expect(f.files.size).toBe(3);
@@ -243,4 +259,172 @@ test('tanpa foto tidak membuat ZIP kosong', async () => {
   f.db.userSample.findMany.mockResolvedValue([]);
   await f.run();
   expect(f.bucket.upload).not.toHaveBeenCalled();
+});
+
+test('gagal otomatis dan manual sama-sama berhenti sampai pengguna meminta lagi', async () => {
+  const f = fixture();
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    f.bucket.upload.mockRejectedValue(new Error('failed'));
+    await queuePhotos(f.db, 'activity', 'SELESAI', 'BERJALAN');
+    for (let attempts = 1; attempts <= 3; attempts++) {
+      if (attempts > 1) await requestArchive(f.db, f.sb, 'activity', 'chief');
+      await processMock(f);
+      expect(f.config().failed).toBe(true);
+      expect(f.config().nextAttempt).toBeNull();
+      await processMock(f);
+      expect(f.bucket.upload).toHaveBeenCalledTimes(attempts);
+      expect(f.files.size).toBe(2);
+      expect(f.bucket.remove).not.toHaveBeenCalled();
+    }
+  } finally {
+    log.mockRestore();
+  }
+});
+
+test('antrean lama gagal dan pekerja kedaluwarsa tidak diulang', async () => {
+  const f = fixture();
+  for (const failed of [true, false]) {
+    await f.db.activityPhotos.upsert({
+      create: { nextAttempt: new Date(123), failed },
+      update: { nextAttempt: new Date(123), failed },
+    });
+    await processMock(f);
+    expect(photoFields(f.config()).archiveQueued).toBe(false);
+    expect(photoFields(f.config()).archiveFailed).toBe(true);
+  }
+  expect(f.bucket.upload).not.toHaveBeenCalled();
+  await requestArchive(f.db, f.sb, 'activity', 'chief');
+  await processMock(f);
+  expect(f.config().total).toBe(2);
+});
+
+test('ZIP besar diunggah bertahap, dapat disambung dan diunduh sebagai satu ZIP', async () => {
+  const f = fixture();
+  const bytes = require('node:crypto').randomBytes(5 * 1024 * 1024);
+  f.files.set(f.samples[0].photoPath, bytes);
+  const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    let fail = true;
+    f.bucket.upload.mockImplementation(async (key, b) => {
+      if (b.length > 4 * 1024 * 1024) throw Error('limit');
+      if (key.endsWith('.part-1') && fail) throw Error('interrupted');
+      f.files.set(key, b);
+      return {};
+    });
+    await queuePhotos(f.db, 'activity', 'SELESAI', 'BERJALAN');
+    await processMock(f);
+    expect(f.config().failed).toBe(true);
+    expect(f.config().archive).toBeFalsy();
+    fail = false;
+    await requestArchive(f.db, f.sb, 'activity', 'chief');
+    await processMock(f);
+    expect(f.config().failed).toBe(false);
+    expect(
+      f.bucket.upload.mock.calls.filter(([k]) => k.endsWith('.part-0')),
+    ).toHaveLength(1);
+    (f.bucket.createSignedUrl as any).mockImplementation(
+      async (key: string) => ({ data: { signedUrl: key } }),
+    );
+    const payload = JSON.parse(
+      await downloadActivity(f.db, f.sb, 'activity', 'chief'),
+    );
+    expect(payload.parts.length).toBe(2);
+    const zip = await JSZip.loadAsync(
+      Buffer.concat(payload.parts.map((p: any) => f.files.get(p.url)!)),
+      { checkCRC32: true },
+    );
+    const entries = Object.values(zip.files);
+    expect(entries.length).toBe(2);
+    expect((await entries[0].async('nodebuffer')).equals(bytes)).toBe(true);
+    expect(await entries[1].async('string')).toBe('photo-two');
+    expect(f.bucket.remove).not.toHaveBeenCalled();
+    f.files.delete(payload.parts[1].url);
+    expect(
+      (await archiveState(f.db, f.sb, f.config(), true)).archiveState,
+    ).toBe('HILANG');
+    await expect(
+      deleteOriginals(f.db, f.sb, 'activity', 'chief', f.config().digest),
+    ).rejects.toThrow();
+    expect(f.bucket.remove).not.toHaveBeenCalled();
+  } finally {
+    spy.mockRestore();
+  }
+}, 30000);
+
+test('hapus arsip mensyaratkan foto satuan habis, konfirmasi Drive, hak akses dan versi yang tepat', async () => {
+  const f = fixture();
+  await f.run();
+  const row = f.config(),
+    digest = row.digest;
+  const remove = (actor = 'chief', confirmed = true, d = digest) =>
+    deleteArchive(f.db, f.sb, 'activity', actor, d, confirmed);
+  await expect(remove()).rejects.toThrow();
+  await deleteOriginals(f.db, f.sb, 'activity', 'chief', digest);
+  f.db.userProgress.count = async () => 1;
+  await expect(remove('pengawas')).rejects.toThrow();
+  await expect(remove('chief', false)).rejects.toThrow();
+  await expect(remove('chief', true, 'stale')).rejects.toThrow();
+  f.db.userSample.count = async () => 1;
+  await expect(remove()).rejects.toThrow();
+  expect(f.files.size).toBe(1);
+  f.db.userSample.count = async () => 0;
+  await remove();
+  expect(f.files.size).toBe(0);
+  expect((await archiveState(f.db, f.sb, row, false)).archiveState).toBe(
+    'DIHAPUS',
+  );
+  expect(row.archiveDeletedAt).toBeInstanceOf(Date);
+  expect(row.total).toBe(2);
+  await expect(
+    requestArchive(f.db, f.sb, 'activity', 'chief'),
+  ).rejects.toThrow();
+  await expect(
+    downloadActivity(f.db, f.sb, 'activity', 'chief'),
+  ).rejects.toThrow();
+});
+
+test('hapus arsip besar dapat dilanjutkan setelah terputus dan tidak menyentuh kegiatan lain', async () => {
+  const f = fixture();
+  f.files.set(
+    f.samples[0].photoPath,
+    require('crypto').randomBytes(5 * 1024 * 1024),
+  );
+  await f.run();
+  const row = f.config();
+  await deleteOriginals(f.db, f.sb, 'activity', 'chief', row.digest);
+  f.files.set('activities/other/foto.zip', Buffer.from('other'));
+  f.files.set('activities/activity/catatan.txt', Buffer.from('keep'));
+  const remove = () =>
+    deleteArchive(f.db, f.sb, 'activity', 'chief', row.digest, true);
+  f.bucket.remove
+    .mockImplementationOnce(async (keys) => {
+      for (const k of keys) f.files.delete(k);
+      return {};
+    })
+    .mockResolvedValueOnce({ error: 'timeout' });
+  await expect(remove()).rejects.toThrow();
+  expect((await archiveState(f.db, f.sb, row, false)).archiveState).toBe(
+    'PENGHAPUSAN',
+  );
+  await remove();
+  expect([...f.files.keys()]).toEqual([
+    'activities/other/foto.zip',
+    'activities/activity/catatan.txt',
+  ]);
+  expect(row.archive).toBeNull();
+}, 30000);
+
+test('arsip hilang tidak diklasifikasikan sebagai penghapusan manual', async () => {
+  const f = fixture();
+  await f.run();
+  const row = f.config();
+  await deleteOriginals(f.db, f.sb, 'activity', 'chief', row.digest);
+  f.files.delete(row.archive);
+  await expect(
+    deleteArchive(f.db, f.sb, 'activity', 'chief', row.digest, true),
+  ).rejects.toThrow();
+  expect((await archiveState(f.db, f.sb, row, false)).archiveState).toBe(
+    'HILANG',
+  );
 });

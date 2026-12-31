@@ -1,4 +1,5 @@
 "use client";
+import { compressSamplePhoto } from "@/src/utils/compressSamplePhoto";
 
 import { GET_USER_PROGRESS_BY_USER_ID_LITE } from "@/src/graphql/actions/find-usersurveyprogressbyuser-lite.action";
 import { GET_USER_PROGRESS_BY_ID } from "@/src/graphql/actions/find-userprogress-byid.action";
@@ -266,7 +267,10 @@ export default function UserPage() {
     selectedBlock,
   ]);
 
-  const archived = !!currentUP?.subSurveyActivity?.photosArchived;
+  const archiveState = currentUP?.subSurveyActivity?.archiveState;
+  const archiveLabel = archiveState === "DIHAPUS" ? "Arsip foto dihapus dari SIMANIS" :
+    archiveState === "PENGHAPUSAN" ? "Penghapusan arsip sedang diproses" : "Foto diarsipkan di kegiatan";
+  const archived = !!currentUP?.subSurveyActivity?.photosArchived || ["DIHAPUS","PENGHAPUSAN"].includes(archiveState);
   const photoClosed = currentUP?.subSurveyActivity?.status === "SELESAI";
   const photoMode = currentUP?.subSurveyActivity?.photoPolicy ?? "OPSIONAL";
   const isListingActivity =
@@ -530,42 +534,6 @@ export default function UserPage() {
     }
   }
 
-  async function compressImage(file: File, maxW = 1280, quality = 0.75) {
-    const img = document.createElement("img");
-    img.src = URL.createObjectURL(file);
-
-    await new Promise<void>((res, rej) => {
-      img.onload = () => res();
-      img.onerror = () => rej(new Error("Gagal load gambar"));
-    });
-
-    const ratio = img.width > maxW ? maxW / img.width : 1;
-    const w = Math.round(img.width * ratio);
-    const h = Math.round(img.height * ratio);
-
-    const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("Canvas tidak tersedia");
-
-    ctx.drawImage(img, 0, 0, w, h);
-
-    const blob: Blob = await new Promise((resolve, reject) => {
-      canvas.toBlob(
-        (b) => (b ? resolve(b) : reject(new Error("Gagal kompres"))),
-        "image/jpeg",
-        quality,
-      );
-    });
-
-    URL.revokeObjectURL(img.src);
-
-    return new File([blob], file.name.replace(/\.\w+$/, ".jpg"), {
-      type: "image/jpeg",
-    });
-  }
-
   function extractLatLngFromTextOrUrl(
     input: string,
   ): { lat: number; lng: number } | null {
@@ -725,7 +693,7 @@ export default function UserPage() {
 
     try {
       const photo = draftPhotoFile && photoMode !== "TIDAK_PERLU"
-        ? await compressImage(draftPhotoFile, 1280, 0.75) : undefined;
+        ? await compressSamplePhoto(draftPhotoFile) : undefined;
       const sample = {
         identity: nextIdentity, cacahStatus: "Selesai", approvalStatus: "Menunggu",
         geoLat: draftLat, geoLng: draftLng, geoCapturedAt: new Date().toISOString(),
@@ -1078,7 +1046,7 @@ export default function UserPage() {
                   <div className="flex justify-between items-center mb-2">
                     <div className="text-sm font-medium">Daftar Sampel</div>
                     <span className="text-xs text-gray-600">
-                      {archived ? "Foto diarsipkan di kegiatan" : photoClosed ? "Unggahan ditutup" : photoMode === "WAJIB" ? "Foto wajib" :
+                      {archived ? archiveLabel : photoClosed ? "Unggahan ditutup" : photoMode === "WAJIB" ? "Foto wajib" :
                         photoMode === "TIDAK_PERLU" ? "Foto tidak diperlukan" : "Foto opsional"}
                     </span>
                   </div>
@@ -1471,12 +1439,12 @@ export default function UserPage() {
                           />
 
                           <div className="text-[11px] text-gray-500">
-                            Kamera untuk foto di tempat. File untuk ambil dari
+                            Foto otomatis diperkecil hingga 1.024 piksel dengan target 100 KB. Kamera untuk foto di tempat. File untuk ambil dari
                             galeri/penyimpanan.
                           </div>
                         </div>
                         </>}
-                        {archived ? <div className="text-xs">Foto diarsipkan di kegiatan.</div> :
+                        {archived ? <div className="text-xs">{archiveLabel}.</div> :
                           (photoMode !== "TIDAK_PERLU" || activeSample?.photoSignedUrl) && <>
                         {/* PREVIEW FOTO */}
                         <div className="mt-2 space-y-2">

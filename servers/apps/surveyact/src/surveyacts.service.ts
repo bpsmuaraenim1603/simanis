@@ -1,3 +1,4 @@
+import { activityPlan, teamPlan, checkPlan } from './deletion-plan';
 import { indicatorAccess, validateActivityIki } from './indicators';
 import {
   allocate,
@@ -65,7 +66,7 @@ import { createClient } from '@supabase/supabase-js';
 import { StorageService } from './storage.service';
 import * as XLSX from 'xlsx';
 import { Cron } from '@nestjs/schedule';
-import { requestArchive, deleteOriginals, archiveState, processQueue, queuePhotos, downloadActivity, enforce, photoFields, lockPhotos, setPolicy, bucketName } from './activity-photos';
+import { deleteArchive, requestArchive, deleteOriginals, archiveState, processQueue, queuePhotos, downloadActivity, enforce, photoFields, lockPhotos, setPolicy, bucketName } from './activity-photos';
 import PizZip from 'pizzip';
 import Docxtemplater from 'docxtemplater';
 import { renderMonthlyAttachment } from './monthly-attachment';
@@ -702,7 +703,7 @@ export class SurveyActivityService {
       const previous = await lockPhotos(tx,subSurveyActivityId);
       if (cleanedData.status != null)
         throw new BadRequestException('Gunakan menu Ubah Status Kegiatan.');
-      if(previous?.archive && fields.surveyActivityId && fields.surveyActivityId!==existing.surveyActivityId)
+      if((previous?.archive || previous?.archiveDeletedAt) && fields.surveyActivityId && fields.surveyActivityId!==existing.surveyActivityId)
         throw new BadRequestException('Kegiatan dengan arsip tidak dapat dibuka kembali atau dipindahkan.');
       await this.snapshotBeforeLateEntry(tx, subSurveyActivityId, cleanedData);
       const activity = await tx.subSurveyActivity.update({
@@ -951,7 +952,7 @@ export class SurveyActivityService {
     // Kedua penugasan harus berhasil bersama, termasuk validasi honor pengawas.
     const created = await this.prisma.$transaction(async (tx) => {
       const config = await lockPhotos(tx,input.subSurveyActivityId);
-      if(config?.archive) throw new BadRequestException('Kegiatan telah diarsipkan.');
+      if((config?.archive || config?.archiveDeletedAt)) throw new BadRequestException('Kegiatan telah diarsipkan.');
       for(const item of samples ?? []) enforce(config?.policy ?? 'OPSIONAL',item.cacahStatus==='Selesai' || item.approvalStatus==='Disetujui',false,false,false);
       await this.snapshotBeforeLateEntry(tx, input.subSurveyActivityId);
       const addPetugas = this.parseMoney((rest as any)?.docsBill ?? null);
@@ -1583,7 +1584,7 @@ export class SurveyActivityService {
         for (const s of samples) {
           const prev = existingByNus.get(s.nus);
           if (!prev || prev.cacahStatus!==s.cacahStatus || prev.approvalStatus!==s.approvalStatus)
-            enforce(config?.policy ?? 'OPSIONAL',s.cacahStatus==='Selesai'||s.approvalStatus==='Disetujui',!!prev?.photoPath,false,!!config?.archive);
+            enforce(config?.policy ?? 'OPSIONAL',s.cacahStatus==='Selesai'||s.approvalStatus==='Disetujui',!!prev?.photoPath,false,!!(config?.archive || config?.archiveDeletedAt));
 
           if (prev) {
             await tx.userSample.update({
@@ -1710,7 +1711,7 @@ export class SurveyActivityService {
       const activity=await this.prisma.subSurveyActivity.findUniqueOrThrow({where:{id:activityId}});
       if(activity.status==='SELESAI') throw new BadRequestException('Kegiatan telah selesai. Unggahan foto ditutup.');
       const config=await this.prisma.activityPhotos.findUnique({where:{activityId}});
-      enforce(config?.policy??'OPSIONAL',false,false,true,!!config?.archive);
+      enforce(config?.policy??'OPSIONAL',false,false,true,!!(config?.archive || config?.archiveDeletedAt));
       uploaded=await this.uploadUserSamplePhoto(activityId,up.userId,sampleId,file);
     }
     try {
@@ -1722,17 +1723,17 @@ export class SurveyActivityService {
       if(current.subSurveyActivityId!==activityId || current.userId!==up.userId)
         throw new BadRequestException('Penugasan berubah. Muat ulang halaman.');
       const policy=config?.policy??'OPSIONAL';
-      if(config?.archive && (createSamples?.length || deleteSampleIds?.length))
+      if((config?.archive || config?.archiveDeletedAt) && (createSamples?.length || deleteSampleIds?.length))
         throw new BadRequestException('Kegiatan telah diarsipkan.');
       if (updateSamples?.length) {
         for (const s of updateSamples) {
           const prev=await tx.userSample.findFirstOrThrow({where:{id:s.id,userProgressId}});
           if(s.photoPath || (s.photoPath===null && s.cacahStatus!=='Belum_Cacah'))
             throw new BadRequestException('Gunakan unggahan foto pada formulir pencacahan.');
-          if(config?.archive && (s.cacahStatus || file || s.photoPath!==undefined))
+          if((config?.archive || config?.archiveDeletedAt) && (s.cacahStatus || file || s.photoPath!==undefined))
             throw new BadRequestException('Kegiatan telah diarsipkan.');
           const next=uploaded ?? (s.photoPath===null ? null : prev.photoPath);
-          enforce(policy,s.cacahStatus==='Selesai'||s.approvalStatus==='Disetujui',!!next || (!!config?.archive && !!prev.photoCapturedAt),!!file,false);
+          enforce(policy,s.cacahStatus==='Selesai'||s.approvalStatus==='Disetujui',!!next || (!!(config?.archive || config?.archiveDeletedAt) && !!prev.photoCapturedAt),!!file,false);
           if(next!==prev.photoPath && prev.photoPath) obsolete.push(prev.photoPath);
           await tx.userSample.update({
             where: { id: s.id },
@@ -2780,143 +2781,47 @@ export class SurveyActivityService {
     if (!exists) throw new NotFoundException('IssueComment not found');
   }
 
-  async deleteSurveyActivity({ id }: { id: string }) {
-    const team = await this.prisma.surveyActivity.findUnique({ where: { id } });
-    if (!team)
-      throw new NotFoundException('SurveyActivity (tim) tidak ditemukan');
+  teamDeletionPreview(id: string) { return teamPlan(this.prisma, id); }
 
-    // Check before deleting associated storage objects.
-    if (await this.prisma.iki.count({ where: { teamId: id } }))
-      throw new BadRequestException(
-        'Tim masih memiliki IKI Ketua Tim. Selesaikan hubungan IKI dan kegiatan terlebih dahulu.',
-      );
-    const subs = await this.prisma.subSurveyActivity.findMany({
-      where: { surveyActivityId: id },
-      select: { id: true },
-    });
-    const subIds = subs.map((s) => s.id);
-    if (await this.prisma.activityPhotos.count({where:{activityId:{in:subIds},NOT:{pending:{isEmpty:true}}}}))
-      throw new BadRequestException('Tim masih memiliki foto satuan dalam arsip. Kelola foto terlebih dahulu.');
-    if (subIds.length > 0) {
-      await this.prisma.$transaction((tx) =>
-        this.snapshotBeforeLateEntry(tx, subIds),
-      );
-      const [spjs, jls, samplePhotos] = await Promise.all([
-        this.prisma.submitSPJ.findMany({
-          where: { subSurveyActivityId: { in: subIds } },
-          select: { eviDocumentPath: true },
-        }),
-        this.prisma.jobLetter.findMany({
-          where: { subSurveyActivityId: { in: subIds } },
-          select: {
-            eviFieldUrl: true,
-            eviSTUrl: true,
-          } as any,
-        }),
-        this.prisma.userSample.findMany({
-          where: { userProgress: { subSurveyActivityId: { in: subIds } } },
-          select: { photoPath: true },
-        }),
-      ]);
-
-      await Promise.all([
-        this.storage.removeSpjFiles(spjs.map((x) => x.eviDocumentPath)),
-        this.storage.removeJobLetterFiles(
-          jls.flatMap((x: any) => [x.eviFieldUrl, x.eviSTUrl, x.eviLetterPath]),
-        ),
-        this.storage.removeSampleFiles(samplePhotos.map((x) => x.photoPath)),
-      ]);
-    }
-
-    await this.prisma.$transaction([
-      this.prisma.issueComment.deleteMany({
-        where: { subSurveyActivityId: { in: subIds } },
-      }),
-      this.prisma.contentIssue.deleteMany({
-        where: { subSurveyActivityId: { in: subIds } },
-      }),
-      this.prisma.jobLetter.deleteMany({
-        where: { subSurveyActivityId: { in: subIds } },
-      }),
-      this.prisma.submitSPJ.deleteMany({
-        where: { subSurveyActivityId: { in: subIds } },
-      }),
-      this.prisma.userProgress.deleteMany({
-        where: { subSurveyActivityId: { in: subIds } },
-      }),
-      this.prisma.subSurveyActivity.deleteMany({
-        where: { id: { in: subIds } },
-      }),
-      this.prisma.surveyActivity.delete({ where: { id } }),
-    ]);
-
-    return {
-      success: true,
-      message: 'Tim dan semua yang terkait sudah terhapus.',
-    };
+  async activityDeletionPreview(id: string, actorId:string) {
+    return (await activityPlan(this.prisma,id,actorId)).plan;
   }
 
-  async deleteSubSurveyActivity({ id }: { id: string }, actorId: string) {
-    const exists = await this.prisma.subSurveyActivity.findUnique({
-      where: { id },
-    });
-    if (!exists)
-      throw new NotFoundException('SubSurveyActivity tidak ditemukan');
-    const access = await indicatorAccess(this.prisma, actorId, true);
-    access.requireTeam(exists.surveyActivityId);
-    if ((await this.prisma.activityPhotos.findUnique({where:{activityId:id}}))?.pending.length)
-      throw new BadRequestException('Masih ada foto satuan. Unduh ZIP dan kelola foto terlebih dahulu.');
-    await this.prisma.$transaction((tx) =>
-      this.snapshotBeforeLateEntry(tx, id),
-    );
-
-    const [spjs, jls] = await Promise.all([
-      this.prisma.submitSPJ.findMany({
-        where: { subSurveyActivityId: id },
-        select: { eviDocumentPath: true },
-      }),
-      this.prisma.jobLetter.findMany({
-        where: { subSurveyActivityId: id },
-        select: {
-          eviFieldUrl: true,
-          eviSTUrl: true,
-        } as any,
-      }),
-    ]);
-    const samplePhotos = await this.prisma.userSample.findMany({
-      where: { userProgress: { subSurveyActivityId: id } },
-      select: { photoPath: true },
-    });
-
-    await this.storage.removeSampleFiles(samplePhotos.map((x) => x.photoPath));
-
-    await Promise.all([
-      this.storage.removeSpjFiles(spjs.map((x) => x.eviDocumentPath)),
-      this.storage.removeJobLetterFiles(
-        jls.flatMap((x: any) => [x.eviFieldUrl, x.eviSTUrl]),
-      ),
-    ]);
-
-    await this.prisma.$transaction([
-      this.prisma.issueComment.deleteMany({
-        where: { subSurveyActivityId: id },
-      }),
-      this.prisma.contentIssue.deleteMany({
-        where: { subSurveyActivityId: id },
-      }),
-      this.prisma.jobLetter.deleteMany({ where: { subSurveyActivityId: id } }),
-      this.prisma.submitSPJ.deleteMany({ where: { subSurveyActivityId: id } }),
-      this.prisma.userProgress.deleteMany({
-        where: { subSurveyActivityId: id },
-      }),
-      this.prisma.subSurveyActivity.delete({ where: { id } }),
-    ]);
-
-    return {
-      success: true,
-      message: 'Kegiatan survei semua yang terkait sudah terhapus.',
-    };
+  async deleteSurveyActivity({ id }: { id: string }, revision?:string) {
+    return this.prisma.$transaction(async tx=>{
+      await tx.$queryRaw`SELECT id FROM "SurveyActivity" WHERE id = ${id} FOR UPDATE`;
+      checkPlan(await teamPlan(tx,id), revision);
+      const deleted = await tx.surveyActivity.deleteMany({where:{id,SubSurveyActivity:{none:{}},indicators:{none:{}}}});
+      if(deleted.count!==1) throw new BadRequestException('Tim harus kosong dari kegiatan dan IKI.');
+      return {success:true,message:'Tim kosong berhasil dihapus.'};
+    },{timeout:20000});
   }
+
+  async deleteSubSurveyActivity({ id }: { id: string }, actorId: string, revision?:string) {
+    return this.prisma.$transaction(async tx=>{
+      await tx.$queryRaw`SELECT id FROM "SubSurveyActivity" WHERE id = ${id} FOR UPDATE`;
+      await tx.$queryRaw`SELECT "activityId" FROM "ActivityPhotos" WHERE "activityId" = ${id} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "UserProgress" WHERE "subSurveyActivityId" = ${id} FOR UPDATE`;
+      await tx.$queryRaw`SELECT s.id FROM "UserSample" s JOIN "UserProgress" p ON p.id=s."userProgressId" WHERE p."subSurveyActivityId"=${id} FOR UPDATE OF s`;
+      await tx.$queryRaw`SELECT id FROM "JobLetter" WHERE "subSurveyActivityId"=${id} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "SubmitSPJ" WHERE "subSurveyActivityId"=${id} FOR UPDATE`;
+      const {plan,notificationWhere,letters,spjs}=await activityPlan(tx,id,actorId);
+      checkPlan(plan,revision);
+      await this.snapshotBeforeLateEntry(tx,id);
+      const where={subSurveyActivityId:id};
+      await tx.notification.deleteMany({where:notificationWhere});
+      await tx.issueComment.deleteMany({where});
+      await tx.contentIssue.deleteMany({where});
+      await tx.jobLetter.deleteMany({where});
+      await tx.submitSPJ.deleteMany({where});
+      await tx.userProgress.deleteMany({where});
+      await tx.subSurveyActivity.delete({where:{id}});
+      // Storage is external. Only start after DB checks succeed and allow a retry after partial removal.
+      await this.storage.removeActivityDocuments(id,letters,spjs);
+      return {success:true,message:'Kegiatan dan data terkait berhasil dihapus.'};
+    },{timeout:60000});
+  }
+
 
   async deleteUserSurveyProgress({ id }: { id: string }) {
     const up = await this.prisma.userProgress.findUnique({ where: { id } });
@@ -3544,6 +3449,10 @@ export class SurveyActivityService {
 
   deleteOriginalPhotos(id:string, actor:string, digest:string) {
     return deleteOriginals(this.prisma,supabase,id,actor,digest);
+  }
+
+  deletePhotoArchive(id:string,actor:string,digest:string,driveConfirmed:boolean) {
+    return deleteArchive(this.prisma,supabase,id,actor,digest,driveConfirmed);
   }
 
   downloadPhotos(id:string,actor:string) {
@@ -4657,7 +4566,7 @@ export class SurveyActivityService {
   ) {
     return this.prisma.$transaction(async tx=>{
       const config=await lockPhotos(tx,subSurveyActivityId);
-      if(config?.archive && status!=='SELESAI') throw new BadRequestException('Kegiatan dengan arsip tidak dapat dibuka kembali.');
+      if((config?.archive || config?.archiveDeletedAt) && status!=='SELESAI') throw new BadRequestException('Kegiatan dengan arsip tidak dapat dibuka kembali.');
       const old=await tx.subSurveyActivity.findUniqueOrThrow({where:{id:subSurveyActivityId}});
       const updated=await tx.subSurveyActivity.update({where:{id:subSurveyActivityId},data:{status}});
       await queuePhotos(tx,subSurveyActivityId,status,old.status);

@@ -1,8 +1,9 @@
 "use client";
+import { downloadActivityZip } from "@/src/utils/downloadActivityZip";
 
 import { categoryLabel } from "@/src/utils/roles";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { gql, useMutation, useQuery } from "@apollo/client";
+import { gql, useApolloClient, useMutation, useQuery } from "@apollo/client";
 import toast from "react-hot-toast";
 import * as XLSX from "xlsx";
 import styles from "@/src/utils/style";
@@ -29,6 +30,7 @@ import { GET_ALL_SURVEY_ACTIVITIES } from "@/src/graphql/actions/find-allsurveya
 import { ADD_SURVEY_ACTIVITY } from "@/src/graphql/actions/add-surveyact.action";
 import { UPDATE_SURVEY_ACTIVITY } from "@/src/graphql/actions/update-survey.action";
 import {
+  TEAM_DELETE_PREVIEW, ACTIVITY_DELETE_PREVIEW,
   DELETE_SURVEY_ACTIVITY,
   DELETE_SUBSURVEY_ACTIVITY,
   DELETE_USER_SURVEY_PROGRESS,
@@ -73,6 +75,11 @@ const DOWNLOAD_PHOTOS = gql`
 const ARCHIVE_SURVEY_PHOTOS = gql`
   mutation RequestSurveyPhotoArchive($activityId: String!) {
     requestSurveyPhotoArchive(activityId: $activityId)
+  }
+`;
+const DELETE_SURVEY_ARCHIVE = gql`
+  mutation DeleteSurveyPhotoArchive($activityId: String!, $digest: String!, $driveConfirmed: Boolean!) {
+    deleteSurveyPhotoArchive(activityId: $activityId, digest: $digest, driveConfirmed: $driveConfirmed)
   }
 `;
 const DELETE_SURVEY_ORIGINALS = gql`
@@ -508,23 +515,50 @@ export default function Admin() {
     }
   }
 
-  async function handleDeleteTim(id: string) {
-    if (!window.confirm("Hapus tim beserta seluruh turunannya?")) return;
+  const deletionDialog = useRef<HTMLDialogElement>(null);
+  const [checkingDelete,setCheckingDelete] = useState(false);
+  const [savingDelete,setSavingDelete] = useState(false);
+  const [pendingDelete,setPendingDelete] = useState<{
+    team:boolean; id:string; name:string; revision:string;
+    blockers:string[]; rows:{label:string;count:number}[];
+  } | null>(null);
+  const client=useApolloClient();
+
+  async function reviewDelete(id:string,team:boolean) {
+    if(checkingDelete || savingDelete) return;
+    setCheckingDelete(true);
     try {
-      const res = await deleteTim({ variables: { input: { id } } });
-      if (res?.data?.deleteSurveyActivity?.success) {
-        toast.success(
-          res?.data?.deleteSurveyActivity?.message ?? "Tim dihapus.",
-        );
-        await refetchTim();
-      } else
-        toast.error(
-          res?.data?.deleteSurveyActivity?.message ?? "Gagal hapus tim.",
-        );
-    } catch (e: any) {
-      toast.error(e?.message ?? "Gagal hapus tim.");
+      const {data}=await client.query({
+        query:team ? TEAM_DELETE_PREVIEW : ACTIVITY_DELETE_PREVIEW,
+        variables:{id},fetchPolicy:"no-cache",
+      });
+      if(!data?.preview) throw new Error("Rincian penghapusan tidak tersedia.");
+      setPendingDelete({...data.preview,id,team});
+      deletionDialog.current?.showModal();
+    } catch(e:any) {
+      toast.error(e.message || "Gagal memeriksa data.");
+    } finally { setCheckingDelete(false); }
+  }
+
+  async function confirmDelete() {
+    if(!pendingDelete || pendingDelete.blockers.length || savingDelete) return;
+    const {id,team,revision}=pendingDelete;
+    setSavingDelete(true);
+    try {
+      const {data}=await (team?deleteTim:deleteKegiatan)({variables:{input:{id},revision}});
+      const result=team?data?.deleteSurveyActivity:data?.deleteSubSurveyActivity;
+      if(!result?.success) throw new Error(result?.message || "Penghapusan gagal.");
+      toast.success(result.message);
+      if(team && selectedTimId===id) setSelectedTimId("");
+      await (team?refetchTim():refetchKegiatan()).catch(()=>toast.error("Muat ulang daftar untuk melihat perubahan."));
+    } catch(e:any) {
+      toast.error(e.message || "Penghapusan gagal.",{duration:7000});
+    } finally {
+      setSavingDelete(false);
+      deletionDialog.current?.close();
     }
   }
+
 
   // =========================
   // TAB: KEGIATAN
@@ -543,10 +577,32 @@ export default function Admin() {
   const [downloadPhotos, {loading: photoBusy}] = useMutation(DOWNLOAD_PHOTOS);
   const [requestArchive, {loading: archiving}] = useMutation(ARCHIVE_SURVEY_PHOTOS);
   const [deletePhotos, {loading: deletingPhotos}] = useMutation(DELETE_SURVEY_ORIGINALS);
+  const [deleteZip, {loading: deletingZip}] = useMutation(DELETE_SURVEY_ARCHIVE);
+  const [zipTarget, setZipTarget] = useState<SubSurveyActivity | null>(null);
+  const [driveConfirmed, setDriveConfirmed] = useState(false);
+  const zipDialog = useRef<HTMLDialogElement>(null);
+  function confirmZipDeletion(k: SubSurveyActivity) {
+    setDriveConfirmed(false);
+    setZipTarget(k);
+    zipDialog.current?.showModal();
+  }
+  async function removeZip() {
+    if (!zipTarget || !driveConfirmed || deletingZip || !canManagePhotos) return;
+    try {
+      await deleteZip({variables:{activityId:zipTarget.id,digest:zipTarget.archiveDigest,driveConfirmed}});
+      toast.success("Arsip di SIMANIS sudah dihapus. Gunakan salinan di Drive kantor.");
+    } catch (e:any) {
+      toast.error(e.message || "Penghapusan arsip gagal.");
+    } finally {
+      zipDialog.current?.close();
+      setZipTarget(null);
+      await refetchKegiatan().catch(() => toast.error("Muat ulang daftar kegiatan."));
+    }
+  }
   async function changePhotos(k: SubSurveyActivity, remove: boolean) {
     if (remove && !window.confirm(
       "Hapus seluruh foto satuan (" + k.originalCount + ") kegiatan “" + k.name +
-      "”? Penghapusan permanen. ZIP tetap tersedia. Sebaiknya unduh ZIP terlebih dahulu."
+      "”? Penghapusan permanen. ZIP tetap tersedia. Unduh dan segera unggah ZIP ke Drive kantor terlebih dahulu."
     )) return;
     try {
       if (remove) {
@@ -565,7 +621,8 @@ export default function Admin() {
   async function downloadZip(activityId: string) {
     try {
       const {data} = await downloadPhotos({variables:{activityId}});
-      window.location.assign(data.downloadSurveyPhotos);
+      await downloadActivityZip(data.downloadSurveyPhotos);
+      toast("Segera unggah ZIP ke Drive kantor dan periksa isinya sebelum menghapus arsip.", {duration:7000});
     } catch (error: any) {
       toast.error(error.message || "Gagal mengunduh ZIP.");
       await refetchKegiatan().catch(() => undefined);
@@ -636,7 +693,7 @@ export default function Admin() {
   const waitingForPhotos = kegiatanList.some(k => k.archiveQueued);
   useEffect(() => {
     if (!waitingForPhotos || !selectedTimId) return;
-    const timer = window.setInterval(() => { void refetchKegiatan().catch(() => undefined); }, kegiatanList.some(k => k.archiveFailed && k.archiveQueued) ? 30000 : 8000);
+    const timer = window.setInterval(() => { void refetchKegiatan().catch(() => undefined); }, 8000);
     return () => window.clearInterval(timer);
   }, [waitingForPhotos, selectedTimId, refetchKegiatan]);
 
@@ -829,25 +886,6 @@ export default function Admin() {
       await refetchSampleTypes();
     } catch (e: any) {
       toast.error(e?.message ?? "Gagal menambah jenis sampel.");
-    }
-  }
-
-  async function handleDeleteKegiatan(id: string) {
-    if (!window.confirm("Hapus kegiatan ini?")) return;
-    try {
-      const res = await deleteKegiatan({ variables: { input: { id } } });
-      if (res?.data?.deleteSubSurveyActivity?.success) {
-        toast.success(
-          res?.data?.deleteSubSurveyActivity?.message ?? "Kegiatan dihapus.",
-        );
-        await refetchKegiatan();
-      } else
-        toast.error(
-          res?.data?.deleteSubSurveyActivity?.message ??
-            "Gagal hapus kegiatan.",
-        );
-    } catch (e: any) {
-      toast.error(e?.message ?? "Gagal hapus kegiatan.");
     }
   }
 
@@ -1660,6 +1698,37 @@ export default function Admin() {
 
   return (
     <div className="max-w-screen-xl mx-auto px-3 sm:px-6 md:px-8 py-6 space-y-4 font-Poppins">
+      {checkingDelete && <p role="status">Memeriksa data terkait…</p>}
+      <dialog ref={deletionDialog} aria-labelledby="delete-title"
+        className="m-auto w-[92vw] max-w-md max-h-[90vh] rounded-xl bg-white p-5 text-sm shadow-xl backdrop:bg-black/50"
+        onCancel={e=>{if(savingDelete)e.preventDefault()}}
+        onClose={()=>setPendingDelete(null)}>
+        {pendingDelete && <>
+          <h2 id="delete-title" className="text-lg font-semibold">
+            {pendingDelete.blockers.length ? "Penghapusan diblokir" : "Konfirmasi penghapusan"} · {pendingDelete.team?"Tim":"Kegiatan"}
+          </h2>
+          <p className="mt-2 break-words font-medium">{pendingDelete.name}</p>
+          <dl className="my-3 divide-y rounded-lg border px-3">
+            {pendingDelete.rows.map(row=><div key={row.label} className="flex justify-between gap-3 py-1">
+              <dt>{row.label}</dt><dd className="font-semibold tabular-nums">{row.count.toLocaleString("id-ID")}</dd>
+            </div>)}
+          </dl>
+          {pendingDelete.blockers.length ? pendingDelete.blockers.map(reason=>
+            <p className="mt-2 rounded-lg bg-amber-50 p-3 text-amber-900" key={reason}>{reason}</p>
+          ) : <p className="rounded-lg bg-red-50 p-3 text-red-900">
+            {pendingDelete.team ? "Tim kosong ini akan dihapus permanen. Akun ketua tim tetap ada." :
+            "Kegiatan, penugasan, data terkait dan berkas surat tugas serta SPJ di SIMANIS akan dihapus permanen. Akun pengguna dan master IKI tetap ada."} Tindakan ini tidak dapat dibatalkan.
+          </p>}
+          <div className="mt-4 flex justify-end gap-2">
+            <button type="button" autoFocus disabled={savingDelete} className="rounded border px-3 py-2"
+              onClick={()=>deletionDialog.current?.close()}>{pendingDelete.blockers.length?"Tutup":"Batal"}</button>
+            {!pendingDelete.blockers.length && <button type="button" disabled={savingDelete}
+              className="rounded bg-red-700 px-3 py-2 font-medium text-white disabled:opacity-40"
+              onClick={confirmDelete}>{savingDelete?"Menghapus…":"Hapus permanen"}</button>}
+          </div>
+        </>}
+      </dialog>
+
       <div className="bg-orange-50 rounded-lg p-3 md:p-4 font-bold text-lg md:text-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 shadow-md">
         <span>Admin</span>
         <div className="flex gap-2">
@@ -1793,7 +1862,7 @@ export default function Admin() {
                           </IconButton>
                           <IconButton
                             title="Hapus"
-                            onClick={() => handleDeleteTim(t.id)}
+                            onClick={() => reviewDelete(t.id, true)}
                             variant="danger"
                           >
                             <X size={16} />
@@ -1913,14 +1982,32 @@ export default function Admin() {
                     <td className="py-2 px-3">
                       <div className="min-w-32 text-xs space-y-1">
                         <div>{photoLabels[k.photoPolicy ?? "OPSIONAL"]}</div>
-                        {k.photosArchived ? (
+                        {k.archiveState === "DIHAPUS" ? (
+                          <p className="text-gray-600">Arsip dihapus dari SIMANIS · {k.archivedCount} foto. Gunakan salinan di Drive kantor.</p>
+                        ) : k.archiveState === "PENGHAPUSAN" ? (
+                          <>
+                            <p className="text-amber-800">Penghapusan arsip belum selesai.</p>
+                            {canManagePhotos && !k.originalCount && (
+                              <button type="button" className="text-red-700 font-semibold hover:underline"
+                                onClick={() => confirmZipDeletion(k)}>Lanjutkan penghapusan arsip</button>
+                            )}
+                          </>
+                        ) : k.photosArchived ? (
                           <>
                             <p className="font-medium text-green-800">Diarsipkan · {k.archivedCount} foto</p>
                             <p className="text-gray-600">{k.originalCount ? k.originalCount + " foto satuan tersimpan" : "Foto satuan sudah dihapus"}</p>
+                            <p className="max-w-56 rounded bg-amber-50 p-2 text-amber-900">
+                              Segera unggah ZIP ke Drive kantor dan periksa isinya.
+                            </p>
                             {canManagePhotos && <>
                               <button type="button" disabled={photoBusy || deletingPhotos}
                                 className="block font-semibold text-blue-700 hover:underline disabled:opacity-50"
                                 onClick={() => downloadZip(k.id)}>Unduh ZIP</button>
+                              {k.originalCount === 0 && !k.archiveQueued && k.archiveDigest && (
+                                <button type="button" disabled={deletingZip || deletingPhotos || photoBusy}
+                                  className="block rounded border border-red-200 px-2 py-1 font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                                  onClick={() => confirmZipDeletion(k)}>Hapus arsip ZIP</button>
+                              )}
                               {!!k.originalCount && !k.archiveQueued && (
                                 <button type="button" disabled={deletingPhotos || photoBusy}
                                   className="block rounded border border-red-200 px-2 py-1 font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
@@ -1934,9 +2021,9 @@ export default function Admin() {
                           <>
                             <p className="font-medium text-amber-800">Belum diarsipkan</p>
                             {k.archiveState === "HILANG" && <p className="text-red-700">ZIP tidak ditemukan.</p>}
-                            {k.archiveState === "GAGAL" && <p className="text-red-700">Pengarsipan atau verifikasi gagal.</p>}
+                            {k.archiveState === "GAGAL" && <p className="text-red-700">Arsip gagal diverifikasi atau disimpan. Coba lagi secara manual.</p>}
                             {k.archiveState === "TIDAK_TERPERIKSA" && <p className="text-red-700">Penyimpanan belum dapat diperiksa.</p>}
-                            {k.archiveQueued && <p>{k.archiveFailed ? "Menunggu percobaan ulang otomatis." : "Menyiapkan ZIP…"}</p>}
+                            {k.archiveQueued && <p>Menyiapkan ZIP…</p>}
                             {!!k.archivedCount && (k.originalCount ?? 0) < k.archivedCount &&
                               <p>Foto satuan tidak lengkap. Pulihkan ZIP dari cadangan.</p>}
                             {canManagePhotos && k.status === "SELESAI" && !k.archiveQueued &&
@@ -1976,7 +2063,7 @@ export default function Admin() {
                         </IconButton>
                         <IconButton
                           title="Hapus"
-                          onClick={() => handleDeleteKegiatan(k.id)}
+                          onClick={() => reviewDelete(k.id, false)}
                           variant="danger"
                         >
                           <Trash2 size={16} />
@@ -1996,6 +2083,29 @@ export default function Admin() {
             onPageChange={setKegiatanPage}
             onPageSizeChange={setKegiatanPageSize}
           />
+
+          <dialog ref={zipDialog} aria-labelledby="zip-delete-title"
+            className="m-auto w-[92vw] max-w-md rounded-xl bg-white p-5 text-sm shadow-xl backdrop:bg-black/50"
+            onCancel={e => { if (deletingZip) e.preventDefault(); }}
+            onClose={() => { setDriveConfirmed(false); setZipTarget(null); }}>
+            <h2 id="zip-delete-title" className="text-lg font-semibold">Hapus arsip ZIP dari SIMANIS?</h2>
+            <p className="mt-3 font-medium">{zipTarget?.name}</p>
+            <p className="mt-2 text-gray-700">Foto satuan sudah dihapus. Arsip berisi {zipTarget?.archivedCount} foto ini akan dihapus permanen dari penyimpanan SIMANIS, termasuk semua bagiannya.</p>
+            <p className="mt-3 rounded-lg bg-amber-50 p-3 text-amber-900">SIMANIS tidak mengunggah ZIP ke Drive secara otomatis. Pastikan salinan di Drive kantor lengkap sebelum melanjutkan.</p>
+            <label className="mt-4 flex gap-2 items-start">
+              <input type="checkbox" className="mt-1" checked={driveConfirmed} disabled={deletingZip}
+                onChange={e => setDriveConfirmed(e.target.checked)} />
+              Saya sudah mengunggah ZIP ke Drive kantor dan memastikan seluruh foto dapat dibuka.
+            </label>
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" className="rounded border px-3 py-2" disabled={deletingZip}
+                onClick={() => zipDialog.current?.close()}>Batal</button>
+              <button type="button" className="rounded bg-red-700 px-3 py-2 font-medium text-white disabled:opacity-40"
+                disabled={!driveConfirmed || !zipTarget || deletingZip} onClick={removeZip}>
+                {deletingZip ? "Menghapus…" : "Hapus permanen"}
+              </button>
+            </div>
+          </dialog>
 
           {kegiatanModalOpen && (
             <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-3 z-50">
