@@ -17,6 +17,10 @@ export default function UpdateActivityStatusModal({
 }: Props) {
   const [status, setStatus] = useState(currentStatus);
 
+  React.useEffect(() => {
+    if(open) setStatus(currentStatus);
+  }, [open, currentStatus, activityId]);
+
   const [mutate, { loading, error }] = useMutation(UPDATE_SUBSURVEY_STATUS, {
     onCompleted: () => {
       onClose();
@@ -47,9 +51,15 @@ export default function UpdateActivityStatusModal({
           <option value="SELESAI">SELESAI</option>
         </select>
 
+        {status === "SELESAI" && currentStatus !== status && (
+          <p className="mt-3 rounded bg-amber-50 p-3 text-sm text-amber-900">
+            Unggahan akan ditutup. Semua foto akan diarsipkan otomatis ke satu ZIP.
+            Foto satuan tetap disimpan sampai dihapus secara manual. Kegiatan dengan arsip tidak dapat dibuka kembali.
+          </p>
+        )}
         {error ? (
           <div className="mt-2 text-sm text-red-600">
-            Gagal mengubah status
+            {error.message}
           </div>
         ) : null}
 

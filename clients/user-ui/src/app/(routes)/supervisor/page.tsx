@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import {
+  gql,
   useApolloClient,
   useLazyQuery,
   useMutation,
@@ -20,7 +21,17 @@ import { getRoles } from "@/src/utils/roles";
 /* ========= Types (minimal & sesuai query) ========= */
 type SurveyActivity = { id: string; name: string };
 
+const DOWNLOAD_PHOTOS = gql`
+  mutation DownloadSurveyPhotos($activityId: String!) {
+    downloadSurveyPhotos(activityId: $activityId)
+  }
+`;
 type SubSurveyActivity = {
+  photosArchived?: boolean;
+  archiveQueued?: boolean;
+  archiveFailed?: boolean;
+  archiveState?: string;
+  archivedCount?: number;
   id: string;
   name: string;
   activityType?: string | null;
@@ -47,6 +58,8 @@ type UserProgressRow = {
 
   user?: UserLite | null;
   subSurveyActivity?: {
+    photoPolicy?: string;
+    photosArchived?: boolean;
     id: string;
     name?: string | null;
     activityType?: string | null;
@@ -200,6 +213,16 @@ export default function SupervisorManagePage() {
   const myUPRows = useMemo(() => {
     return rowsCache;
   }, [rowsCache]);
+
+  const [downloadZip, {loading: downloadingZip}] = useMutation(DOWNLOAD_PHOTOS);
+  async function downloadActivityPhotos() {
+    try {
+      const {data} = await downloadZip({variables:{activityId: subSurveyActivityId}});
+      window.location.assign(data.downloadSurveyPhotos);
+    } catch (e:any) {
+      toast.error(e.message || "Gagal mengunduh ZIP.");
+    }
+  }
 
   const selectedSub = useMemo(
     () => allSubActivities.find((s) => s.id === subSurveyActivityId),
@@ -671,6 +694,16 @@ export default function SupervisorManagePage() {
           <div>
             <div className="flex items-center justify-between gap-2">
               <div className="text-base font-bold">Daftar Blok</div>
+              {selectedSub?.photosArchived ? (
+                <button type="button" disabled={downloadingZip} onClick={downloadActivityPhotos}
+                  className="rounded-md bg-blue-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-60">
+                  Unduh ZIP ({selectedSub.archivedCount} foto)
+                </button>
+              ) : selectedSub?.archiveFailed ? (
+                <span className="text-xs text-amber-800">Belum diarsipkan · {selectedSub.archiveState === "HILANG" ? "ZIP tidak ditemukan" : "Arsip belum terverifikasi"}</span>
+              ) : selectedSub?.archiveQueued ? (
+                <span className="text-xs">Menyiapkan ZIP…</span>
+              ) : null}
               <button
                 type="button"
                 onClick={backToActivityList}
@@ -1049,9 +1082,11 @@ export default function SupervisorManagePage() {
                               </div>
                             </div>
 
+                            {currentUP?.subSurveyActivity?.photosArchived ? <p>Foto diarsipkan di kegiatan.</p> :
+                              (currentUP?.subSurveyActivity?.photoPolicy !== "TIDAK_PERLU" || activeSample.photoSignedUrl) && (
                             <div className="text-sm">
                               <div className="text-xs text-gray-500 mb-2">
-                                Foto Petugas
+                                Foto Petugas {currentUP?.subSurveyActivity?.photoPolicy === "WAJIB" ? "(wajib)" : "(opsional)"}
                               </div>
 
                               {activeSample.photoSignedUrl ? (
@@ -1067,11 +1102,14 @@ export default function SupervisorManagePage() {
                               )}
                             </div>
 
+                            )}
                             {/* Tombol aksi approval dipindah ke sini */}
                             <div className="pt-2 border-t">
                               {(() => {
                                 const canApprove =
-                                  activeSample.cacahStatus === "Selesai";
+                                  activeSample.cacahStatus === "Selesai" &&
+                                  (currentUP?.subSurveyActivity?.photoPolicy !== "WAJIB" ||
+                                    !!activeSample.photoPath || !!activeSample.photoCapturedAt && !!currentUP?.subSurveyActivity?.photosArchived);
                                 return (
                                   <div className="flex flex-wrap gap-2">
                                     <button

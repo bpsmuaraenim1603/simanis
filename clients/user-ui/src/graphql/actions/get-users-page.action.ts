@@ -1,8 +1,8 @@
 import { gql } from "@apollo/client";
 
 export const GET_USERS_PAGE = gql`
-  query GetUsersPage($page: Int!, $pageSize: Int!, $search: String) {
-    getUsersPage(page: $page, pageSize: $pageSize, search: $search) {
+  query GetUsersPage($page: Int!, $pageSize: Int!, $search: String, $primaryRole: Role) {
+    getUsersPage(page: $page, pageSize: $pageSize, search: $search, primaryRole: $primaryRole) {
       total
       items {
         id

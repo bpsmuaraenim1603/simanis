@@ -143,7 +143,7 @@ export async function insertIndicators(
           '.',
       );
     if (!supervisors.has(employeeId))
-      bad('Pilih pegawai berperan utama Pengawas pada baris ' + r.row + '.');
+      bad('Pilih kategori Pegawai Organik (akses Pengawas) pada baris ' + r.row + '.');
     if (parent.employees.some((p) => p.employeeId === employeeId))
       bad('IKI Pegawai baris ' + r.row + ' sudah terdaftar.');
     unique(r.row, ikiId, employeeId);
@@ -693,7 +693,7 @@ export class IndicatorResolver {
         select: { primaryRole: true },
       });
       if (person?.primaryRole !== 'Supervisor')
-        bad('Peran utama pegawai harus Pengawas.');
+        bad('Kategori utama harus Pegawai Organik (akses Pengawas).');
       if (!input.id) return (await tx.employeeIki.create({ data })).id;
       const old = await tx.employeeIki.findUnique({
         where: { id: input.id },

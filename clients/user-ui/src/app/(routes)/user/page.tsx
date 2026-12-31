@@ -3,7 +3,6 @@
 import { GET_USER_PROGRESS_BY_USER_ID_LITE } from "@/src/graphql/actions/find-usersurveyprogressbyuser-lite.action";
 import { GET_USER_PROGRESS_BY_ID } from "@/src/graphql/actions/find-userprogress-byid.action";
 import { PATCH_USER_SAMPLES } from "@/src/graphql/actions/patch-usersamples.action";
-import { UPLOAD_SURVEY_SAMPLE_PHOTO } from "@/src/graphql/actions/upload-survey-sample-photo.action";
 import useUser from "@/src/hooks/useUser";
 import { useLazyQuery, useMutation } from "@apollo/client";
 import { Dialog, Transition } from "@headlessui/react";
@@ -13,7 +12,6 @@ import toast from "react-hot-toast";
 import exifr from "exifr";
 import dynamic from "next/dynamic";
 import { getRoles } from "@/src/utils/roles";
-import { EXPORT_USER_SAMPLE_PHOTOS } from "@/src/graphql/actions/export-user-sample-photos.action";
 import { useSampleDrafts } from "@/src/hooks/useSampleDrafts";
 import { DraftSample } from "@/src/utils/sampleDraftStorage";
 
@@ -78,10 +76,6 @@ export default function UserPage() {
     if (user?.id) fetchUserProgress({ variables: { userId: user.id } });
   }, [user?.id, fetchUserProgress]);
   const [patchUserSamples] = useMutation(PATCH_USER_SAMPLES);
-  const [uploadSurveySamplePhoto] = useMutation(UPLOAD_SURVEY_SAMPLE_PHOTO);
-  const [exportUserSamplePhotos, { loading: exportingPhotos }] = useMutation(
-    EXPORT_USER_SAMPLE_PHOTOS,
-  );
   const [editableSamples, setEditableSamples] = useState<any[]>([]);
   const [locatingId, setLocatingId] = useState<string | null>(null);
   const [resettingId, setResettingId] = useState<string | null>(null);
@@ -272,6 +266,9 @@ export default function UserPage() {
     selectedBlock,
   ]);
 
+  const archived = !!currentUP?.subSurveyActivity?.photosArchived;
+  const photoClosed = currentUP?.subSurveyActivity?.status === "SELESAI";
+  const photoMode = currentUP?.subSurveyActivity?.photoPolicy ?? "OPSIONAL";
   const isListingActivity =
     String(currentUP?.subSurveyActivity?.activityType ?? "").toLowerCase() ===
     "listing";
@@ -700,7 +697,10 @@ export default function UserPage() {
       currentUP?.id || updateUserProgressForm.userProgressId;
     if (!userProgressId) return toast.error("Pilih kegiatan & blok dulu ya.");
 
+    if (archived) return toast.error("Foto kegiatan telah diarsipkan.");
     const isAddMode = !activeSampleId;
+    if (photoMode === "WAJIB" && !draftPhotoFile && (isAddMode || !activeSample?.photoPath))
+      return toast.error("Lampirkan foto sebelum menyelesaikan pencacahan.");
 
     const nextIdentity = String(draftIdentity ?? "").trim();
     if (!nextIdentity) return toast.error("Nama responden wajib diisi.");
@@ -724,121 +724,25 @@ export default function UserPage() {
     setSavingModal(true);
 
     try {
-      let photoPath: string | null | undefined = undefined;
-
-      if (draftPhotoFile) {
-        const compressed = await compressImage(draftPhotoFile, 1280, 0.75);
-
-        if (!isAddMode) {
-          const up = await uploadSurveySamplePhoto({
-            variables: { sampleId: activeSampleId, file: compressed },
-          });
-          photoPath = up?.data?.uploadSurveySamplePhoto || null;
-        }
-      }
-
-      if (isAddMode) {
-        const nus = nextNus(editableSamples);
-
-        const createRes = await patchUserSamples({
-          variables: {
-            input: {
-              userProgressId,
-              createSamples: [
-                {
-                  nus,
-                  identity: nextIdentity,
-                  cacahStatus: "Selesai",
-                  approvalStatus: "Menunggu",
-                  geoLat: draftLat,
-                  geoLng: draftLng,
-                  geoCapturedAt: new Date().toISOString(),
-                },
-              ],
-            },
+      const photo = draftPhotoFile && photoMode !== "TIDAK_PERLU"
+        ? await compressImage(draftPhotoFile, 1280, 0.75) : undefined;
+      const sample = {
+        identity: nextIdentity, cacahStatus: "Selesai", approvalStatus: "Menunggu",
+        geoLat: draftLat, geoLng: draftLng, geoCapturedAt: new Date().toISOString(),
+      };
+      await patchUserSamples({
+        variables: {
+          photo,
+          input: {
+            userProgressId,
+            ...(isAddMode
+              ? { createSamples: [{ ...sample, nus: nextNus(editableSamples) }] }
+              : { updateSamples: [{ ...sample, id: activeSampleId }] }),
           },
-        });
-
-        const createdSamples = createRes?.data?.patchUserSamples?.samples ?? [];
-        const createdSample = createdSamples.find(
-          (s: any) => Number(s.nus) === Number(nus),
-        );
-
-        const createdSampleId = createdSample?.id;
-        if (!createdSampleId) {
-          throw new Error("Sample berhasil dibuat, tapi ID tidak ditemukan.");
-        }
-
-        if (!createdSample?.id) {
-          await fetchUserProgress({ variables: { userId: user!.id } });
-          const refreshedRows: any[] =
-            userProgressData?.userProgressSurveyByUserId ?? [];
-          const refreshedUP = refreshedRows.find(
-            (x: any) => x?.id === userProgressId,
-          );
-          const refreshedSample = refreshedUP?.samples?.find(
-            (s: any) => Number(s.nus) === Number(nus),
-          );
-          if (!refreshedSample?.id)
-            throw new Error("Sample berhasil dibuat, tapi ID tidak ditemukan.");
-        }
-
-        if (draftPhotoFile) {
-          const compressed = await compressImage(draftPhotoFile, 1280, 0.75);
-
-          const up = await uploadSurveySamplePhoto({
-            variables: { sampleId: createdSampleId, file: compressed },
-          });
-
-          const photoPath = up?.data?.uploadSurveySamplePhoto || null;
-
-          await patchUserSamples({
-            variables: {
-              input: {
-                userProgressId,
-                updateSamples: [
-                  {
-                    id: createdSampleId,
-                    photoPath,
-                    photoCapturedAt: new Date().toISOString(),
-                  },
-                ],
-              },
-            },
-          });
-        }
-
-        if (activeSampleId) {
-          await removeDraft(activeSampleId);
-        }
-        toast.success("Sampel berhasil ditambahkan");
-      } else {
-        if (!activeSampleId) throw new Error("Sample ID tidak ada.");
-
-        await patchUserSamples({
-          variables: {
-            input: {
-              userProgressId,
-              updateSamples: [
-                {
-                  id: activeSampleId,
-                  identity: nextIdentity,
-                  cacahStatus: "Selesai",
-                  approvalStatus: "Menunggu",
-                  geoLat: draftLat,
-                  geoLng: draftLng,
-                  geoCapturedAt: new Date().toISOString(),
-                  ...(photoPath !== undefined
-                    ? { photoPath, photoCapturedAt: new Date().toISOString() }
-                    : {}),
-                },
-              ],
-            },
-          },
-        });
-
-        toast.success("Sampel berhasil disimpan");
-      }
+        },
+      });
+      if (activeSampleId) await removeDraft(activeSampleId);
+      toast.success(isAddMode ? "Sampel berhasil ditambahkan" : "Sampel berhasil disimpan");
 
       closeCacahModal();
       await fetchUserProgress({ variables: { userId: user!.id } });
@@ -909,35 +813,6 @@ export default function UserPage() {
       await fetchUserProgress({ variables: { userId: user!.id } });
     } finally {
       setResettingId(null);
-    }
-  }
-
-  async function handleExportPhotos() {
-    const userProgressId =
-      currentUP?.id || updateUserProgressForm.userProgressId;
-
-    if (!userProgressId) {
-      toast.error("Progress belum dipilih.");
-      return;
-    }
-
-    try {
-      const res = await exportUserSamplePhotos({
-        variables: { userProgressId },
-      });
-
-      const result = res.data?.exportUserSamplePhotos;
-      const url = result?.zipUrl;
-      const total = result?.totalPhotos ?? 0;
-
-      if (!url || total === 0) {
-        toast.error("Tidak ada foto sampel yang bisa diekspor.");
-        return;
-      }
-
-      window.open(url, "_blank", "noopener,noreferrer");
-    } catch (e: any) {
-      showApolloError(e);
     }
   }
 
@@ -1174,7 +1049,7 @@ export default function UserPage() {
                 <h3 className="font-semibold">
                   Daftar Sampel ({editableSamples.length} Baris)
                 </h3>
-                {isListingActivity && (
+                {!archived && isListingActivity && (
                   <button
                     type="button"
                     onClick={openAddSampleModal}
@@ -1202,14 +1077,10 @@ export default function UserPage() {
                 <div>
                   <div className="flex justify-between items-center mb-2">
                     <div className="text-sm font-medium">Daftar Sampel</div>
-                    <button
-                      type="button"
-                      onClick={handleExportPhotos}
-                      disabled={exportingPhotos}
-                      className="px-3 py-1.5 rounded-md border text-xs bg-white hover:bg-gray-50 disabled:opacity-60"
-                    >
-                      {exportingPhotos ? "Sedang Ekspor..." : "Ekspor Foto"}
-                    </button>
+                    <span className="text-xs text-gray-600">
+                      {archived ? "Foto diarsipkan di kegiatan" : photoClosed ? "Unggahan ditutup" : photoMode === "WAJIB" ? "Foto wajib" :
+                        photoMode === "TIDAK_PERLU" ? "Foto tidak diperlukan" : "Foto opsional"}
+                    </span>
                   </div>
                   <div className="bg-white rounded-md border overflow-x-auto">
                     <table className="min-w-full text-sm">
@@ -1270,7 +1141,7 @@ export default function UserPage() {
                                     disabled={
                                       locatingId === s.id ||
                                       resettingId === s.id ||
-                                      (isDone ? false : isApproved)
+                                      (!isDone && (archived || isApproved))
                                     }
                                     className={`px-3 py-1.5 rounded-md ${isDone ? " bg-gray-200 text-black" : " bg-blue-600 text-white"} text-xs font-semibold disabled:opacity-70`}
                                   >
@@ -1287,7 +1158,7 @@ export default function UserPage() {
                                     disabled={
                                       resettingId === s.id ||
                                       locatingId === s.id ||
-                                      !isDone ||
+                                      archived || !isDone ||
                                       isApproved
                                     }
                                     className="px-3 py-1.5 rounded-md bg-red-600 text-white text-xs font-semibold disabled:opacity-70"
@@ -1380,7 +1251,7 @@ export default function UserPage() {
                           <div className="flex items-center justify-between gap-2">
                             <div className="text-sm font-semibold">Lokasi</div>
                             <div className="flex gap-2">
-                              {activeSample?.approvalStatus !== "Disetujui" && (
+                              {!archived && activeSample?.approvalStatus !== "Disetujui" && (
                                 <button
                                   type="button"
                                   onClick={async () => {
@@ -1437,7 +1308,7 @@ export default function UserPage() {
                               </div>
                             </div>
                           </div>
-                          {activeSample?.approvalStatus !== "Disetujui" && (
+                          {!archived && activeSample?.approvalStatus !== "Disetujui" && (
                             <div className="mt-2">
                               <label className="text-xs text-gray-500">
                                 Tempel koordinat (lat, lng)
@@ -1545,6 +1416,8 @@ export default function UserPage() {
                           </div>
                         )}
 
+                        {!photoClosed && !archived && photoMode !== "TIDAK_PERLU" && activeSample?.approvalStatus !== "Disetujui" && <>
+                        <div className="text-sm font-semibold">{photoMode === "WAJIB" ? "Foto wajib" : "Foto opsional"}</div>
                         <div className="flex flex-wrap gap-2 items-center">
                           {/* Tombol kamera */}
                           <button
@@ -1602,6 +1475,9 @@ export default function UserPage() {
                             galeri/penyimpanan.
                           </div>
                         </div>
+                        </>}
+                        {archived ? <div className="text-xs">Foto diarsipkan di kegiatan.</div> :
+                          (photoMode !== "TIDAK_PERLU" || activeSample?.photoSignedUrl) && <>
                         {/* PREVIEW FOTO */}
                         <div className="mt-2 space-y-2">
                           {draftPhotoPreview ? (
@@ -1654,6 +1530,7 @@ export default function UserPage() {
                             </div>
                           )}
                         </div>
+                        </>}
                       </div>
                     </div>
                   </div>
@@ -1677,7 +1554,7 @@ export default function UserPage() {
                     >
                       Tutup
                     </button>
-                    {activeSample?.approvalStatus !== "Disetujui" && (
+                    {!archived && activeSample?.approvalStatus !== "Disetujui" && (
                       <button
                         type="button"
                         onClick={saveCacahModal}

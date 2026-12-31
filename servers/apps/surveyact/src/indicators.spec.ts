@@ -61,6 +61,7 @@ function fixture(role = 'Admin', chief = true) {
       delete: jest.fn(),
       count: async () => 1,
     },
+    activityPhotos: {findUnique: async () => null},
     activityIki: { create: jest.fn(), upsert: jest.fn() },
     subSurveyActivity: {
       create: jest.fn(async () => ({ id: 'act' })),

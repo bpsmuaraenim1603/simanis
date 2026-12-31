@@ -25,7 +25,7 @@ import { SET_MONTHLY_STAFF_DOC_NUMBER_CONFIG } from "@/src/graphql/actions/set-m
 import HUSelect, { HUSelectOption } from "@/src/components/HUSelect";
 import { GET_DAILY_SIGNUP_CODE } from "@/src/graphql/actions/get-daily-signup-code.action";
 import { ROTATE_DAILY_SIGNUP_CODE } from "@/src/graphql/actions/rotate-daily-signup-code.action";
-import { getRoles } from "@/src/utils/roles";
+import { getRoles, roleInfo, roleNames, categoryLabel } from "@/src/utils/roles";
 import { Search } from "lucide-react";
 
 function Tabs<T extends string>({
@@ -59,19 +59,6 @@ function Tabs<T extends string>({
     </div>
   );
 }
-
-const ROLE_OPTIONS = [
-  { label: "Super Admin", value: "Superadmin" },
-  { label: "Admin", value: "Admin" },
-  { label: "Pengawas", value: "Supervisor" },
-  { label: "Petugas", value: "User" },
-  { label: "Keuangan", value: "Keuangan" },
-] as const;
-
-const ALL_ROLES = ["User", "Supervisor", "Admin", "Keuangan", "Superadmin"];
-
-const getRoleLabel = (val?: string | null) =>
-  ROLE_OPTIONS.find((r) => r.value === val)?.label ?? val ?? "";
 
 const getPrimaryRoleValue = (item: any) =>
   String(
@@ -1649,6 +1636,7 @@ export default function SuperAdminManagePage() {
   const { user: currentUser, loading: userLoading } = useUser();
   const router = useRouter();
   const [searchTerm, setSearchTerm] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("");
   const deferredSearchTerm = useDeferredValue(searchTerm);
   const [usersPage, setUsersPage] = useState(1);
   const USERS_PAGE_SIZE = 25;
@@ -1657,6 +1645,7 @@ export default function SuperAdminManagePage() {
       page: usersPage,
       pageSize: USERS_PAGE_SIZE,
       search: deferredSearchTerm.trim() || null,
+      primaryRole: categoryFilter || null,
     },
     fetchPolicy: "cache-and-network",
   });
@@ -1907,8 +1896,8 @@ export default function SuperAdminManagePage() {
       await refetch();
 
       if (okRole && okLimit)
-        toast.success("Role dan limit berhasil diperbarui.");
-      else if (okRole && !okLimit) toast.success("Role berhasil diperbarui.");
+        toast.success("Pengaturan akun dan batas honor berhasil diperbarui.");
+      else if (okRole && !okLimit) toast.success("Pengaturan akun berhasil diperbarui.");
       else if (!okRole && okLimit) toast.success("Limit berhasil diperbarui.");
       else toast.error("Gagal menyimpan perubahan.");
     },
@@ -2105,15 +2094,61 @@ export default function SuperAdminManagePage() {
           <>
             {/* Search */}
             <div className="bg-white rounded-lg p-3 shadow space-y-4">
-              <div className="flex flex-col sm:flex-row gap-2 sm:items-center sm:justify-between">
-                <label className="text-sm font-medium">Cari pengguna</label>
-                <input
-                  type="text"
-                  placeholder="Nama / email / role (mis. Pengawas)…"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  className="border border-gray-300 bg-white rounded-md px-3 py-2 text-sm w-full sm:max-w-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
+              <div className="flex flex-wrap items-end gap-3">
+                <label className="flex min-w-0 basis-64 flex-1 flex-col gap-1 text-sm font-medium">
+                  Cari pengguna
+                  <input
+                    type="search"
+                    placeholder="Nama, email, kategori, atau hak akses…"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-normal focus:ring-2 focus:ring-blue-500"
+                  />
+                </label>
+                <label className="flex w-full flex-col gap-1 text-sm font-medium sm:w-60">
+                  Filter kategori utama
+                  <select
+                    value={categoryFilter}
+                    onChange={(event) => {
+                      setCategoryFilter(event.target.value);
+                      setUsersPage(1);
+                    }}
+                    className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-normal focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="">Semua kategori</option>
+                    {roleNames.map((role) => (
+                      <option key={role} value={role}>{categoryLabel(role)}</option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  disabled={!searchTerm && !categoryFilter}
+                  className="rounded-md border border-blue-200 px-3 py-2 text-sm font-medium text-blue-800 hover:bg-blue-50 disabled:opacity-50"
+                  onClick={() => {
+                    setCategoryFilter("");
+                    setSearchTerm("");
+                    setUsersPage(1);
+                  }}
+                >
+                  Hapus filter
+                </button>
+              </div>
+              <div className="rounded-lg border border-blue-100 bg-blue-50 p-4 text-sm text-slate-800">
+                <p><strong>Kategori utama</strong> menentukan kelompok pengguna di SIMANIS. <strong>Hak akses</strong> mengatur fitur yang dapat digunakan dan bisa dipilih lebih dari satu.</p>
+                <p className="mt-1">Tugas di kegiatan ditentukan terpisah. Pegawai organik, termasuk Ketua Tim, Keuangan, dan Superadmin, tetap bisa menjadi Petugas.</p>
+                <details className="mt-2">
+                  <summary className="cursor-pointer font-semibold text-blue-800">Panduan memilih kategori utama</summary>
+                  <dl className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                    {roleNames.map((r) => (
+                      <div key={r} className="rounded-lg bg-white p-3">
+                        <dt className="font-semibold">{roleInfo[r].category}</dt>
+                        <dd className="text-xs text-blue-800">Hak akses terkait · {roleInfo[r].access}</dd>
+                        <dd className="mt-1">{roleInfo[r].purpose}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </details>
               </div>
               {/* Table */}
               <div className="relative shadow-md rounded-lg overflow-hidden">
@@ -2128,7 +2163,7 @@ export default function SuperAdminManagePage() {
                           Email
                         </th>
                         <th className="px-4 md:px-6 py-3 uppercase text-xs md:text-sm">
-                          Role
+                          Kategori utama dan hak akses
                         </th>
                         <th className="px-4 md:px-6 py-3 uppercase text-xs md:text-sm">
                           Honor Maksimal
@@ -2162,7 +2197,7 @@ export default function SuperAdminManagePage() {
                             colSpan={5}
                             className="px-6 py-6 text-center text-gray-500"
                           >
-                            Tidak ada pengguna cocok dengan "{searchTerm}"
+                            Tidak ada pengguna yang sesuai dengan pencarian dan filter ini.
                           </td>
                         </tr>
                       )}
@@ -2280,81 +2315,52 @@ export default function SuperAdminManagePage() {
                                 };
 
                                 return (
-                                  <div className="space-y-2">
-                                    <div className="flex flex-wrap gap-2">
-                                      {ALL_ROLES.map((r) => {
-                                        const active = baseRoles.includes(r);
-                                        const primary = basePrimary === r;
-
-                                        return (
-                                          <div
-                                            key={r}
-                                            className="flex items-center gap-1"
-                                          >
-                                            <button
-                                              type="button"
+                                  <div className="min-w-[255px] space-y-2">
+                                    <label className="block text-xs font-semibold text-slate-700">
+                                      Kategori utama
+                                      <select
+                                        aria-label={`Kategori utama untuk ${user.name}`}
+                                        className="mt-1 block w-full rounded-md border border-blue-200 bg-blue-50 px-2 py-2 text-sm text-blue-900 disabled:opacity-80"
+                                        disabled={!isSuperadmin}
+                                        value={basePrimary}
+                                        onChange={(event) => {
+                                          const value = event.target.value;
+                                          if (!isSuperadmin || !baseRoles.includes(value)) return;
+                                          setPrimaryDraft((p) => ({ ...p, [user.id]: value }));
+                                        }}
+                                      >
+                                        {roleNames.map((r) => (
+                                          <option key={r} value={r} disabled={!baseRoles.includes(r)}>
+                                            {categoryLabel(r)}{baseRoles.includes(r) ? "" : " (aktifkan " + roleInfo[r].access + ")"}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </label>
+                                    <fieldset>
+                                      <legend className="mb-1 text-xs font-medium">Hak akses</legend>
+                                      <div className="flex flex-wrap gap-1.5">
+                                        {roleNames.map((r) => {
+                                          const active = baseRoles.includes(r);
+                                          return (
+                                            <button key={r} type="button"
                                               disabled={!isSuperadmin}
+                                              aria-pressed={active}
+                                              title={roleInfo[r].access + " · Kategori terkait " + categoryLabel(r)}
                                               onClick={() => toggleRole(r)}
-                                              className={[
-                                                "px-3 py-1.5 rounded-full border text-xs font-semibold transition",
-                                                active
-                                                  ? "bg-blue-50 border-blue-300 text-blue-700 hover:bg-blue-100"
-                                                  : "bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100",
-                                                !isSuperadmin
-                                                  ? "opacity-60 cursor-not-allowed"
-                                                  : "",
-                                              ].join(" ")}
-                                              title={
-                                                active
-                                                  ? "Klik untuk nonaktifkan role"
-                                                  : "Klik untuk aktifkan role"
-                                              }
+                                              className={"rounded-full border px-2.5 py-1 text-xs font-semibold disabled:cursor-default " +
+                                                (active ? "border-blue-600 bg-blue-700 text-white" : "border-gray-300 bg-white text-gray-600 hover:bg-gray-50")}
                                             >
-                                              {getRoleLabel(r)}
+                                              {active && <span aria-hidden="true">✓ </span>}{roleInfo[r].access}
                                             </button>
-
-                                            {active && (
-                                              <button
-                                                type="button"
-                                                disabled={!isSuperadmin}
-                                                onClick={() =>
-                                                  setPrimaryDraft((p) => ({
-                                                    ...p,
-                                                    [user.id]: r,
-                                                  }))
-                                                }
-                                                className={[
-                                                  "h-7 w-7 inline-flex items-center justify-center rounded-full border text-xs transition",
-                                                  primary
-                                                    ? "bg-yellow-50 border-yellow-300 text-yellow-600"
-                                                    : "bg-white border-gray-200 text-gray-400 hover:text-gray-600",
-                                                  !isSuperadmin
-                                                    ? "opacity-60 cursor-not-allowed"
-                                                    : "",
-                                                ].join(" ")}
-                                                title={
-                                                  primary
-                                                    ? "Primary role"
-                                                    : "Jadikan primary"
-                                                }
-                                                aria-label={
-                                                  primary
-                                                    ? "Primary role"
-                                                    : "Jadikan primary"
-                                                }
-                                              >
-                                                {primary ? "⭐" : "☆"}
-                                              </button>
-                                            )}
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-
-                                    <div className="text-[11px] text-gray-500">
-                                      Klik role untuk aktif/nonaktif. Klik ⭐
-                                      untuk menjadikan primary.
-                                    </div>
+                                          );
+                                        })}
+                                      </div>
+                                    </fieldset>
+                                    {basePrimary !== currentPrimary && (
+                                      <p className="text-xs text-amber-800" role="status">
+                                        Kategori berubah dari {categoryLabel(currentPrimary)} menjadi {categoryLabel(basePrimary)}. Periksa sebelum menyimpan.
+                                      </p>
+                                    )}
                                   </div>
                                 );
                               })()}

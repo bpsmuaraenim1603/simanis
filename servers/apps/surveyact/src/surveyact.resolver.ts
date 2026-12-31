@@ -29,7 +29,7 @@ import {
   UserProgressType,
   UserProgressPageType,
   UserSampleType,
-  ExportUserSamplePhotosResult,
+
   VillageType,
   MonthlyAdminDocRecapType,
   SampleTypeType,
@@ -271,31 +271,28 @@ export class SurveyActivityResolver {
   }
 
   @Mutation(() => UserProgressType)
-  patchUserSamples(
+  async patchUserSamples(
     @Args('input') input: PatchUserSamplesDTO,
+    @Args({ name: 'photo', type: () => GraphQLUpload, nullable: true }) photo: Promise<FileUpload> | undefined,
     @Context() ctx: any,
   ) {
     const actorId = ctx?.req?.user?.id;
-    return this.service.patchUserSamples(input, actorId);
-  }
-
-  @Mutation(() => ExportUserSamplePhotosResult)
-  async exportUserSamplePhotos(
-    @Args('userProgressId') userProgressId: string,
-    @Context() ctx: any,
-  ) {
-    const actorId = ctx?.req?.user?.id as string | undefined;
-    return this.service.exportUserSamplePhotos(userProgressId, actorId);
+    return this.service.patchUserSamples(input, actorId, await photo);
   }
 
   @Mutation(() => String)
-  async uploadSurveySamplePhoto(
-    @Args('sampleId') sampleId: string,
-    @Args({ name: 'file', type: () => GraphQLUpload })
-    file: Promise<FileUpload>,
-  ) {
-    const upload = await file;
-    return this.service.uploadUserSamplePhoto(sampleId, upload);
+  requestSurveyPhotoArchive(@Args('activityId') id:string, @Context() ctx:any) {
+    return this.service.requestPhotoArchive(id,ctx.req.user?.id);
+  }
+
+  @Mutation(() => Boolean)
+  deleteSurveyOriginalPhotos(@Args('activityId') id:string, @Args('digest') digest:string, @Context() ctx:any) {
+    return this.service.deleteOriginalPhotos(id,ctx.req.user?.id,digest);
+  }
+
+  @Mutation(() => String)
+  downloadSurveyPhotos(@Args('activityId') id: string, @Context() ctx: any) {
+    return this.service.downloadPhotos(id, ctx.req.user?.id);
   }
 
   @Mutation(() => DistrictType)

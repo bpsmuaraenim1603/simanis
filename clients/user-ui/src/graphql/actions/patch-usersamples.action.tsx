@@ -1,8 +1,8 @@
 import { gql } from "@apollo/client";
 
 export const PATCH_USER_SAMPLES = gql`
-  mutation PatchUserSamples($input: PatchUserSamplesDTO!) {
-    patchUserSamples(input: $input) {
+  mutation PatchUserSamples($input: PatchUserSamplesDTO!, $photo: Upload) {
+    patchUserSamples(input: $input, photo: $photo) {
       id
       totalAssigned
       submitCount

@@ -1,7 +1,8 @@
 "use client";
 
+import { categoryLabel } from "@/src/utils/roles";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery } from "@apollo/client";
+import { gql, useMutation, useQuery } from "@apollo/client";
 import toast from "react-hot-toast";
 import * as XLSX from "xlsx";
 import styles from "@/src/utils/style";
@@ -64,7 +65,34 @@ type SurveyActivity = {
   chiefId: string;
   chief?: { id: string; name: string };
 };
+const DOWNLOAD_PHOTOS = gql`
+  mutation DownloadSurveyPhotos($activityId: String!) {
+    downloadSurveyPhotos(activityId: $activityId)
+  }
+`;
+const ARCHIVE_SURVEY_PHOTOS = gql`
+  mutation RequestSurveyPhotoArchive($activityId: String!) {
+    requestSurveyPhotoArchive(activityId: $activityId)
+  }
+`;
+const DELETE_SURVEY_ORIGINALS = gql`
+  mutation DeleteSurveyOriginalPhotos($activityId: String!, $digest: String!) {
+    deleteSurveyOriginalPhotos(activityId: $activityId, digest: $digest)
+  }
+`;
+const photoLabels: Record<string, string> = {
+  OPSIONAL: "Opsional", WAJIB: "Wajib", TIDAK_PERLU: "Tidak diperlukan",
+};
 type SubSurveyActivity = {
+  photoPolicy?: string;
+  photosArchived?: boolean;
+  cleanupPending?: boolean;
+  archiveQueued?: boolean;
+  archiveFailed?: boolean;
+  archiveState?: string;
+  originalCount?: number;
+  archiveDigest?: string;
+  archivedCount?: number;
   ikiId?: string | null;
   id: string;
   name: string;
@@ -400,7 +428,7 @@ export default function Admin() {
         .sort((a, b) => a.name.localeCompare(b.name))
         .map((u) => ({
           value: u.id,
-          label: `${u.name} (${u.email}) - ${u.primaryRole}`,
+          label: `${u.name} (${u.email}) - ${categoryLabel(u.primaryRole)}`,
         })),
     [users],
   );
@@ -412,7 +440,7 @@ export default function Admin() {
         .sort((a, b) => a.name.localeCompare(b.name))
         .map((u) => ({
           value: u.id,
-          label: `${u.name} (${u.email}) - ${u.primaryRole}`,
+          label: `${u.name} (${u.email}) - ${categoryLabel(u.primaryRole)}`,
         })),
     [users],
   );
@@ -509,6 +537,41 @@ export default function Admin() {
   );
   const [sampleTypeModalOpen, setSampleTypeModalOpen] = useState(false);
   const [sampleTypeNameDraft, setSampleTypeNameDraft] = useState("");
+  const canManagePhotos = user?.primaryRole === "Superadmin" ||
+    user?.roles?.includes("Superadmin") ||
+    tims.some(team => team.id === selectedTimId && team.chiefId === user?.id);
+  const [downloadPhotos, {loading: photoBusy}] = useMutation(DOWNLOAD_PHOTOS);
+  const [requestArchive, {loading: archiving}] = useMutation(ARCHIVE_SURVEY_PHOTOS);
+  const [deletePhotos, {loading: deletingPhotos}] = useMutation(DELETE_SURVEY_ORIGINALS);
+  async function changePhotos(k: SubSurveyActivity, remove: boolean) {
+    if (remove && !window.confirm(
+      "Hapus seluruh foto satuan (" + k.originalCount + ") kegiatan “" + k.name +
+      "”? Penghapusan permanen. ZIP tetap tersedia. Sebaiknya unduh ZIP terlebih dahulu."
+    )) return;
+    try {
+      if (remove) {
+        await deletePhotos({variables:{activityId:k.id,digest:k.archiveDigest}});
+        toast.success("Foto satuan dihapus. ZIP tetap tersedia.");
+      } else {
+        const {data} = await requestArchive({variables:{activityId:k.id}});
+        toast.success(data.requestSurveyPhotoArchive);
+      }
+    } catch (e:any) {
+      toast.error(e.message || "Gagal memproses foto.");
+    } finally {
+      await refetchKegiatan().catch(() => toast.error("Muat ulang daftar kegiatan."));
+    }
+  }
+  async function downloadZip(activityId: string) {
+    try {
+      const {data} = await downloadPhotos({variables:{activityId}});
+      window.location.assign(data.downloadSurveyPhotos);
+    } catch (error: any) {
+      toast.error(error.message || "Gagal mengunduh ZIP.");
+      await refetchKegiatan().catch(() => undefined);
+    }
+  }
+
   const [kegiatanSlugTouched, setKegiatanSlugTouched] = useState(false);
   const [kegiatanDraft, setKegiatanDraft] = useState<
     Partial<SubSurveyActivity>
@@ -569,6 +632,13 @@ export default function Admin() {
 
   const kegiatanList: SubSurveyActivity[] =
     (kegiatanData?.subSurveyActivityById ?? []) as any[];
+
+  const waitingForPhotos = kegiatanList.some(k => k.archiveQueued);
+  useEffect(() => {
+    if (!waitingForPhotos || !selectedTimId) return;
+    const timer = window.setInterval(() => { void refetchKegiatan().catch(() => undefined); }, kegiatanList.some(k => k.archiveFailed && k.archiveQueued) ? 30000 : 8000);
+    return () => window.clearInterval(timer);
+  }, [waitingForPhotos, selectedTimId, refetchKegiatan]);
 
   const [selectedKegiatanId, setSelectedKegiatanId] = useState<string>("");
 
@@ -677,6 +747,7 @@ export default function Admin() {
               slug,
               surveyActivityId: selectedTimId,
               ikiId: chosenIki.id,
+              photoPolicy: canManagePhotos ? kegiatanDraft.photoPolicy ?? "OPSIONAL" : undefined,
               startDate: new Date(startDate),
               endDate: new Date(endDate),
               handoverMonth: null,
@@ -712,6 +783,7 @@ export default function Admin() {
               slug,
               surveyActivityId: selectedTimId,
               ikiId: chosenIki.id,
+              photoPolicy: canManagePhotos ? kegiatanDraft.photoPolicy ?? "OPSIONAL" : undefined,
               startDate: new Date(startDate),
               endDate: new Date(endDate),
               handoverMonth: null,
@@ -792,6 +864,7 @@ export default function Admin() {
             slug,
             surveyActivityId: k.surveyActivityId,
             ikiId: k.ikiId,
+            photoPolicy: canManagePhotos ? k.photoPolicy ?? "OPSIONAL" : undefined,
             unitWorkPrice: k.unitWorkPrice,
             budgetCode: k.budgetCode,
             startDate: new Date(k.startDate),
@@ -1793,6 +1866,9 @@ export default function Admin() {
                   <th className="py-2 px-3 w-32 sticky top-0 bg-gray-50 z-10 font-semibold text-gray-700">
                     Status
                   </th>
+                  <th className="py-2 px-3 sticky top-0 bg-gray-50 z-10 font-semibold text-gray-700">
+                    Foto pencacahan
+                  </th>
                   <th className="py-2 px-3 w-36 sticky top-0 bg-gray-50 z-10 font-semibold text-gray-700">
                     Bulan Penyerahan
                   </th>
@@ -1812,7 +1888,7 @@ export default function Admin() {
                       <ActivityIndicator item={ikiList.find((i) => i.id === k.ikiId)} loading={ikiLoading} error={!!ikiError}/>
                     </td>
                     <td className="py-2 px-3">
-                      {isKeuangan ? (
+                      {isKeuangan && !k.archivedCount ? (
                         <IconButton
                           title="Ubah Status"
                           onClick={() => {
@@ -1833,6 +1909,47 @@ export default function Admin() {
                           {k.status ?? "-"}
                         </span>
                       )}
+                    </td>
+                    <td className="py-2 px-3">
+                      <div className="min-w-32 text-xs space-y-1">
+                        <div>{photoLabels[k.photoPolicy ?? "OPSIONAL"]}</div>
+                        {k.photosArchived ? (
+                          <>
+                            <p className="font-medium text-green-800">Diarsipkan · {k.archivedCount} foto</p>
+                            <p className="text-gray-600">{k.originalCount ? k.originalCount + " foto satuan tersimpan" : "Foto satuan sudah dihapus"}</p>
+                            {canManagePhotos && <>
+                              <button type="button" disabled={photoBusy || deletingPhotos}
+                                className="block font-semibold text-blue-700 hover:underline disabled:opacity-50"
+                                onClick={() => downloadZip(k.id)}>Unduh ZIP</button>
+                              {!!k.originalCount && !k.archiveQueued && (
+                                <button type="button" disabled={deletingPhotos || photoBusy}
+                                  className="block rounded border border-red-200 px-2 py-1 font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                                  onClick={() => changePhotos(k,true)}>Hapus seluruh foto satuan</button>
+                              )}
+                            </>}
+                          </>
+                        ) : k.archiveState === "KOSONG" ? (
+                          <p className="text-gray-500">Tidak ada foto</p>
+                        ) : (
+                          <>
+                            <p className="font-medium text-amber-800">Belum diarsipkan</p>
+                            {k.archiveState === "HILANG" && <p className="text-red-700">ZIP tidak ditemukan.</p>}
+                            {k.archiveState === "GAGAL" && <p className="text-red-700">Pengarsipan atau verifikasi gagal.</p>}
+                            {k.archiveState === "TIDAK_TERPERIKSA" && <p className="text-red-700">Penyimpanan belum dapat diperiksa.</p>}
+                            {k.archiveQueued && <p>{k.archiveFailed ? "Menunggu percobaan ulang otomatis." : "Menyiapkan ZIP…"}</p>}
+                            {!!k.archivedCount && (k.originalCount ?? 0) < k.archivedCount &&
+                              <p>Foto satuan tidak lengkap. Pulihkan ZIP dari cadangan.</p>}
+                            {canManagePhotos && k.status === "SELESAI" && !k.archiveQueued &&
+                              k.archiveState !== "TIDAK_TERPERIKSA" && (!k.archivedCount || k.originalCount === k.archivedCount) && (
+                              <button type="button" disabled={archiving || deletingPhotos}
+                                className="block rounded border border-blue-200 px-2 py-1 font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-50"
+                                onClick={() => changePhotos(k,false)}>
+                                {k.archiveFailed ? "Coba arsipkan ulang" : "Arsipkan foto"}
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
                     </td>
                     <td className="py-2 px-3">
                       SPK: {handoverLabel(k, "SPK")}
@@ -2060,6 +2177,22 @@ export default function Admin() {
                       </IconButton>
                     </div>
                   </div>
+                  <label className="block">
+                    <span className="text-sm font-semibold">Foto pencacahan</span>
+                    <select className="mt-1 block w-full rounded-md border bg-white px-3 py-2 text-sm disabled:bg-gray-100"
+                      disabled={!canManagePhotos || !!kegiatanDraft.archivedCount}
+                      value={kegiatanDraft.photoPolicy ?? "OPSIONAL"}
+                      onChange={e => setKegiatanDraft(p => ({...p, photoPolicy:e.target.value}))}>
+                      {Object.entries(photoLabels).map(([key,label]) =>
+                        <option key={key} value={key}>{label}</option>)}
+                    </select>
+                    <span className="text-xs text-gray-500">
+                      {kegiatanDraft.photosArchived ? "Foto telah diarsipkan." : !canManagePhotos ? "Diatur Ketua Tim atau Superadmin." :
+                        kegiatanDraft.photoPolicy === "WAJIB" ? "Setiap sampel harus disertai foto sebelum selesai." :
+                        kegiatanDraft.photoPolicy === "TIDAK_PERLU" ? "Unggahan dinonaktifkan. Foto lama tetap tersimpan." :
+                        "Petugas boleh menyimpan sampel tanpa foto."}
+                    </span>
+                  </label>
                   <div>
                     <div className="text-sm font-semibold mb-1">
                       Jenis kegiatan

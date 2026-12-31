@@ -119,7 +119,21 @@ model SampleType {
   updatedAt DateTime @updatedAt
 }
 
+model ActivityPhotos {
+  activityId String @id
+  activity SubSurveyActivity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  policy String @default("OPSIONAL")
+  archive String?
+  digest String?
+  total Int @default(0)
+  pending String[] @default([])
+  nextAttempt DateTime?
+  failed Boolean @default(false)
+  archivedAt DateTime?
+}
+
 model SubSurveyActivity {
+  photos ActivityPhotos?
   indicatorLink ActivityIki?
   id               String          @id @default(uuid())
   name             String

@@ -26,11 +26,11 @@ RLS aktif pada tiga tabel. Gunakan koneksi server yang berwenang mengakses tabel
 
 ## IKI Pegawai
 
-Pilih tahun lalu buka **IKI Ketua Tim**. Klik jumlah IKI Pegawai di baris yang sesuai, lalu **Tambah IKI Pegawai**. Pilih akun berperan utama Pengawas dan isi nama indikator. Dari tab **IKI Pegawai** Anda juga bisa langsung memilih IKI Ketua Tim. Admin dan Superadmin dapat mengelola semua tim. Ketua hanya dapat mengelola timnya.
+Pilih tahun lalu buka **IKI Ketua Tim**. Klik jumlah IKI Pegawai di baris yang sesuai, lalu **Tambah IKI Pegawai**. Pilih akun dengan kategori utama Pegawai Organik dan isi nama indikator. Dari tab **IKI Pegawai** Anda juga bisa langsung memilih IKI Ketua Tim. Admin dan Superadmin dapat mengelola semua tim. Ketua hanya dapat mengelola timnya.
 
 Satu pegawai memiliki satu indikator per IKI Ketua Tim. Semua penugasan pegawai di kegiatan terkait masuk otomatis, termasuk saat menjadi Petugas. Beberapa blok pada kegiatan sama tetap dihitung satu kali. Penilaian selesai mengikuti pencapaian seluruh kegiatan. Klik persentase untuk melihat rinciannya. Tanda — berarti belum ada kegiatan yang bisa dihitung.
 
-IKU menghitung semua kegiatan di bawahnya. IKI Ketua Tim menghitung kegiatan yang terhubung langsung. IKI Pegawai hanya menghitung kegiatan yang diikuti pegawai itu. Jika peran utama akun berubah dari Pengawas, catatan indikator tetap ada tetapi kegiatan tidak lagi dihitung. Menghapus IKI Pegawai tidak menghapus kegiatan atau penugasan. Pindahkan atau hapus IKI Pegawai sebelum menghapus IKI Ketua Tim yang menaunginya.
+IKU menghitung semua kegiatan di bawahnya. IKI Ketua Tim menghitung kegiatan yang terhubung langsung. IKI Pegawai hanya menghitung kegiatan yang diikuti pegawai itu. Jika kategori utama akun berubah dari Pegawai Organik, catatan indikator tetap ada tetapi kegiatan tidak lagi dihitung. Menghapus IKI Pegawai tidak menghapus kegiatan atau penugasan. Pindahkan atau hapus IKI Pegawai sebelum menghapus IKI Ketua Tim yang menaunginya.
 
 Database yang terhubung sudah memiliki tabel EmployeeIki. Untuk instalasi lain, periksa apakah tabel ini sudah ada. Jika belum, setelah tiga tabel awal tersedia, jalankan sekali dari servers sebelum regenerasi Prisma dan build.
 
@@ -44,7 +44,7 @@ Pilih tahun pada halaman IKU dan IKI. Unduh template dari masing-masing tab sesu
 
 1. **IKU** — isi kode, target capaian (misalnya 95), tujuan, sasaran kegiatan, dan indikator kinerja.
 2. **IKI Ketua Tim** — pilih kode dari Master IKU dan tim dari Master Tim, lalu isi nama IKI Ketua Tim.
-3. **IKI Pegawai** — pilih kode dari Master IKU, IKI yang seinduk dari Master IKI Ketua Tim, dan pegawai dari Master Pegawai. Isi nama IKI Pegawai. Hanya peran utama Pengawas tersedia.
+3. **IKI Pegawai** — pilih kode dari Master IKU, IKI yang seinduk dari Master IKI Ketua Tim, dan pegawai dari Master Pegawai. Isi nama IKI Pegawai. Hanya akun dengan kategori utama Pegawai Organik tersedia.
 
 Isi lembar pertama pada baris 4–503. Gunakan daftar pilihan atau salin nilai kolom pertama master terkait. Lembar master hanya referensi. Jangan mengubah nama lembar atau judul kolom. Gunakan nilai biasa tanpa rumus. Simpan sebagai .xlsx maksimal 5 MB. Pisahkan unggahan jika isi teks terlalu panjang.
 

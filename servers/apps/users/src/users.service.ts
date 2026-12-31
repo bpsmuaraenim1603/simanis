@@ -17,7 +17,7 @@ import { Response } from 'express';
 import * as bcrypt from 'bcryptjs';
 import { EmailService } from './email/email.service';
 import { TokenSender } from './utils/sendToken';
-import { Prisma, User } from '@prisma/client';
+import { Prisma, Role, User } from '@prisma/client';
 import * as crypto from 'crypto';
 import * as XLSX from 'xlsx';
 import dayjs = require('dayjs');
@@ -459,6 +459,7 @@ export class UsersService {
     page: number;
     pageSize: number;
     search?: string | null;
+    primaryRole?: Role | null;
   }) {
     const page = Math.max(1, Number(input?.page ?? 1));
     const pageSize = Math.min(100, Math.max(1, Number(input?.pageSize ?? 25)));
@@ -480,6 +481,11 @@ export class UsersService {
       return aliases[cleaned] ?? null;
     };
 
+    const category = new Map<string, 'User' | 'Supervisor' | 'Admin'>([
+      ['pegawai mitra', 'User'], ['mitra', 'User'],
+      ['pegawai organik', 'Supervisor'], ['organik', 'Supervisor'],
+      ['ketua tim', 'Admin'],
+    ]).get(keyword.toLowerCase().replace(/\s+/g, ' '));
     const roleKeyword = keyword ? normalizeRoleKeyword(keyword) : null;
 
     const searchOr: Prisma.UserWhereInput[] = keyword
@@ -495,6 +501,7 @@ export class UsersService {
         ]
       : [];
 
+    if (category) searchOr.push({ primaryRole: { equals: category } });
     if (roleKeyword) {
       searchOr.push(
         { primaryRole: { equals: roleKeyword } },
@@ -502,7 +509,10 @@ export class UsersService {
       );
     }
 
-    const where: Prisma.UserWhereInput = keyword ? { OR: searchOr } : {};
+    const where: Prisma.UserWhereInput = {
+      ...(keyword ? { OR: searchOr } : {}),
+      ...(input.primaryRole ? { primaryRole: input.primaryRole } : {}),
+    };
 
     const [total, items] = await this.prisma.$transaction([
       this.prisma.user.count({ where }),
@@ -512,7 +522,7 @@ export class UsersService {
           village: { select: { id: true, name: true } },
           district: { select: { id: true, name: true } },
         },
-        orderBy: { name: 'asc' },
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
         skip,
         take: pageSize,
       }),

@@ -1,3 +1,4 @@
+import { Role } from '@prisma/client';
 import { BadRequestException, UseGuards } from '@nestjs/common';
 import { Args, Context, Mutation, Query, Resolver, Int } from '@nestjs/graphql';
 import { UsersService } from './users.service';
@@ -190,11 +191,13 @@ export class UsersResolver {
     @Args('page', { type: () => Int }) page: number,
     @Args('pageSize', { type: () => Int }) pageSize: number,
     @Args('search', { type: () => String, nullable: true }) search?: string,
+    @Args('primaryRole', { type: () => Role, nullable: true }) primaryRole?: Role,
   ) {
     return this.usersService.getUsersPage({
       page,
       pageSize,
       search,
+      primaryRole,
     });
   }
 

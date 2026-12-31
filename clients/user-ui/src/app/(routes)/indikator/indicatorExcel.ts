@@ -211,9 +211,9 @@ export async function makeTemplate(level: Level, year: number, board: Annual) {
     );
     master(
       "Master Pegawai",
-      ["Pegawai", "Peran utama"],
+      ["Pegawai", "Kategori utama"],
       [52, 26],
-      staff.map((p) => [p.label, "Pengawas"]),
+      staff.map((p) => [p.label, "Pegawai Organik"]),
       3,
       "PilihanPegawai",
     );

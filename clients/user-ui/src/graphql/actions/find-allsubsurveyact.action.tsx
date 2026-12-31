@@ -10,6 +10,15 @@ export const GET_ALL_SUB_SURVEY_ACTIVITIES: DocumentNode = gql`
       slug
       surveyActivityId
       ikiId
+      photoPolicy
+      photosArchived
+      archivedCount
+      cleanupPending
+      archiveQueued
+      archiveFailed
+      archiveState
+      archiveDigest
+      originalCount
       startDate
       endDate
       handoverMonth

@@ -7,6 +7,7 @@ function setup() {
   const settings = new Map();
   const db: any = {
     $transaction: (fn: any) => fn(db),
+    activityPhotos: { findUnique: async () => null },
     $queryRaw: async () => [],
     systemSetting: {
       findUnique: async ({ where }: any) => settings.get(where.key),

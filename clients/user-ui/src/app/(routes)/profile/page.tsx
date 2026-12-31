@@ -12,7 +12,7 @@ import { UPDATE_PROFILE } from "@/src/graphql/actions/update-user.action";
 import React, { useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import styles from "@/src/utils/style";
-import { getRoles } from "@/src/utils/roles";
+import { getRoles, categoryLabel, roleInfo } from "@/src/utils/roles";
 import { GET_ALL_OF_DISTRICT } from "@/src/graphql/actions/find-alldistrict.action";
 import { GET_VILLAGES_BY_DISTRICT } from "@/src/graphql/actions/find-villages-by-district.action";
 import HUComboBox from "@/src/components/HUCombobox";
@@ -143,13 +143,10 @@ function Profile() {
             <strong>Pekerjaan:</strong> {user?.job_name || "-"}
           </p>
           <p>
-            <strong>Role Utama:</strong> {primaryRole}
-            {roles.length > 1 && (
-              <span className="text-gray-600">
-                {" "}
-                (Roles: {roles.join(", ")})
-              </span>
-            )}
+            <strong>Kategori utama</strong> {categoryLabel(primaryRole)}
+          </p>
+          <p>
+            <strong>Hak akses</strong> {roles.map((r) => roleInfo[r]?.access ?? r).join(", ") || "-"}
           </p>
         </div>
       </div>

@@ -1,0 +1,12 @@
+CREATE TABLE IF NOT EXISTS "ActivityPhotos" (
+  "activityId" TEXT PRIMARY KEY REFERENCES "SubSurveyActivity"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  "policy" TEXT NOT NULL DEFAULT 'OPSIONAL' CHECK ("policy" IN ('WAJIB','OPSIONAL','TIDAK_PERLU')),
+  "archive" TEXT,
+  "digest" TEXT,
+  "total" INTEGER NOT NULL DEFAULT 0,
+  "pending" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  "nextAttempt" TIMESTAMP(3),
+  "failed" BOOLEAN NOT NULL DEFAULT false,
+  "archivedAt" TIMESTAMP(3)
+);
+ALTER TABLE "ActivityPhotos" ENABLE ROW LEVEL SECURITY;

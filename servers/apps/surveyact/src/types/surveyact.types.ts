@@ -100,6 +100,33 @@ export class SubSurveyActivityType {
   @Field(() => ID, { nullable: true })
   ikiId?: string | null;
 
+  @Field(() => String, { nullable: true })
+  photoPolicy?: string;
+
+  @Field(() => Boolean, { nullable: true })
+  photosArchived?: boolean;
+
+  @Field(() => Boolean, { nullable: true })
+  cleanupPending?: boolean;
+
+  @Field(() => Boolean, { nullable: true })
+  archiveQueued?: boolean;
+
+  @Field(() => Boolean, { nullable: true })
+  archiveFailed?: boolean;
+
+  @Field(() => String, { nullable: true })
+  archiveState?: string;
+
+  @Field(() => String, { nullable: true })
+  archiveDigest?: string;
+
+  @Field(() => Int, { nullable: true })
+  originalCount?: number;
+
+  @Field(() => Int, { nullable: true })
+  archivedCount?: number;
+
   @Field(() => ID)
   id!: string;
 

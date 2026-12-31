@@ -27,6 +27,9 @@ export const GET_USER_PROGRESS_BY_USER_ID = gql`
         id
         name
         activityType
+        status
+        photoPolicy
+        photosArchived
         startDate
         endDate
         sampleType

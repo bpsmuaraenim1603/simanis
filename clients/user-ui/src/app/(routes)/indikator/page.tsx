@@ -363,8 +363,8 @@ export default function IndicatorsPage() {
             </div>
             <p className="mt-2 text-sm text-slate-600">
               Capaian dihitung dari kegiatan yang dimulai pada {year} untuk setiap indikator. IKI
-              Pegawai hanya mencakup kegiatan yang diikuti pegawai berperan utama Pengawas di bawah
-              IKI Ketua Tim terkait. Kegiatan selesai jika waktu akhirnya sudah tercapai dan sampel
+              Pegawai tersedia untuk kategori utama Pegawai Organik. Semua kegiatan yang diikuti
+              di bawah IKI Ketua Tim terkait dihitung, termasuk saat menjadi Petugas. Kegiatan selesai jika waktu akhirnya sudah tercapai dan sampel
               selesai dicacah mencapai 100% target. Data diperbarui setiap menit.
             </p>
             {board.unlinked > 0 && (
@@ -465,7 +465,7 @@ export default function IndicatorsPage() {
                 {staffTab
                   ? !editableParents.length
                     ? "Daftarkan IKI Ketua Tim pada tim yang Anda kelola terlebih dahulu."
-                    : "Belum ada pegawai dengan peran utama Pengawas."
+                    : "Belum ada akun dengan kategori utama Pegawai Organik."
                   : !list.length
                     ? "Tambahkan IKU untuk tahun ini terlebih dahulu."
                     : "Daftarkan tim dan ketuanya di Manajemen Tim terlebih dahulu."}
@@ -700,7 +700,7 @@ export default function IndicatorsPage() {
                     value={draft.employeeId}
                     onChange={(e) => update({ employeeId: e.target.value })}
                   >
-                    <option value="">Pilih pegawai dengan peran utama Pengawas</option>
+                    <option value="">Pilih pegawai dari kategori Pegawai Organik</option>
                     {supervisors.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name}

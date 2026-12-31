@@ -127,6 +127,11 @@ export class CreateSubSurveyActivityDTO {
   @Field()
   ikiId!: string;
 
+  @Field(() => String, { nullable: true })
+  @IsOptional()
+  @IsString()
+  photoPolicy?: string;
+
   @Field()
   name!: string;
 
@@ -175,6 +180,11 @@ export class CreateSubSurveyActivityDTO {
 export class UpdateSubSurveyActivityDTO {
   @Field()
   ikiId!: string;
+
+  @Field(() => String, { nullable: true })
+  @IsOptional()
+  @IsString()
+  photoPolicy?: string;
 
   @Field()
   name!: string;

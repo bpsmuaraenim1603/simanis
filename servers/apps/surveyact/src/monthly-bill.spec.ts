@@ -46,6 +46,7 @@ function setup() {
   };
   const byId = (id: string) => activities.find((a) => a.id === id);
   const db: any = {
+    activityPhotos: { findUnique: async () => null },
     $queryRaw: async () => [],
     systemSetting: { findUnique: async () => null, upsert: async () => ({}) },
     monthlyAdminDocRecap: { findMany: async () => [] },
