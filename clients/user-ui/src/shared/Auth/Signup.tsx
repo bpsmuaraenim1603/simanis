@@ -117,7 +117,7 @@ const Signup = ({
             className={`${styles.input} shadow-sm`}
           />
           {errors.name && (
-            <span className="text-red-500 block mt-1">
+            <span className="text-red-700 block mt-1">
               {`${errors.name.message}`}
             </span>
           )}
@@ -131,7 +131,7 @@ const Signup = ({
             className={`${styles.input} shadow-sm`}
           />
           {errors.email && (
-            <span className="text-red-500 block mt-1">
+            <span className="text-red-700 block mt-1">
               {`${errors.email.message}`}
             </span>
           )}
@@ -149,7 +149,7 @@ const Signup = ({
             className={`${styles.input} shadow-sm`}
           />
           {errors.phone && (
-            <span className="text-red-500 block mt-1">
+            <span className="text-red-700 block mt-1">
               {`${errors.phone.message}`}
             </span>
           )}
@@ -163,7 +163,7 @@ const Signup = ({
             className={`${styles.input} shadow-sm`}
           />
           {errors.address && (
-            <span className="text-red-500 block mt-1">
+            <span className="text-red-700 block mt-1">
               {`${errors.address.message}`}
             </span>
           )}
@@ -177,7 +177,7 @@ const Signup = ({
             className={`${styles.input} shadow-sm`}
           />
           {errors.job_name && (
-            <span className="text-red-500 block mt-1">
+            <span className="text-red-700 block mt-1">
               {`${errors.job_name.message}`}
             </span>
           )}
@@ -192,7 +192,7 @@ const Signup = ({
             className={`${styles.input}`}
           />
           {errors.nip && (
-            <p className="text-red-500 text-sm mt-1">{errors.nip.message}</p>
+            <p className="text-red-700 text-sm mt-1">{errors.nip.message}</p>
           )}
         </div>
 
@@ -229,7 +229,7 @@ const Signup = ({
           />
 
           {errors.districtId && (
-            <p className="text-red-500 text-sm mt-1">
+            <p className="text-red-700 text-sm mt-1">
               {errors.districtId.message}
             </p>
           )}
@@ -256,7 +256,7 @@ const Signup = ({
           />
 
           {errors.villageId && (
-            <p className="text-red-500 text-sm mt-1">
+            <p className="text-red-700 text-sm mt-1">
               {errors.villageId.message}
             </p>
           )}
@@ -287,7 +287,7 @@ const Signup = ({
           )}
         </div>
         {errors.password && (
-          <span className="text-red-500 mt-1">
+          <span className="text-red-700 mt-1">
             {`${errors.password.message}`}
           </span>
         )}
@@ -316,7 +316,7 @@ const Signup = ({
           )}
         </div>
         {errors.passwordConfirm && (
-          <span className="text-red-500 block mt-1">
+          <span className="text-red-700 block mt-1">
             {`${errors.passwordConfirm.message}`}
           </span>
         )}
@@ -330,7 +330,7 @@ const Signup = ({
             className={`${styles.input} shadow-sm uppercase`}
           />
           {errors.signupCode && (
-            <span className="text-red-500 block mt-1">
+            <span className="text-red-700 block mt-1">
               {`${errors.signupCode.message}`}
             </span>
           )}
@@ -350,7 +350,7 @@ const Signup = ({
         <h5 className="text-center pt-2 font-Poppins text-[14px]">
           Sudah punya akun?
           <span
-            className="text-[#2190ff] pl-1 cursor-pointer"
+            className="text-blue-700 pl-1 cursor-pointer"
             onClick={() => setActiveState("Login")}
           >
             Masuk

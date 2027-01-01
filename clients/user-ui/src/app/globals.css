@@ -3,29 +3,99 @@
 @tailwind utilities;
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: light;
+  --ui-page: 248 250 252;
+  --ui-surface: 255 255 255;
+  --ui-subtle: 248 250 252;
+  --ui-raised: 241 245 249;
+  --ui-selected: 221 229 239;
+  --ui-ink: 17 24 39;
+  --ui-secondary: 51 65 85;
+  --ui-muted: 71 85 105;
+  --ui-line: 193 204 217;
+  --ui-brand: 185 68 12;
+  --ui-sidebar: 124 45 18;
+  --ui-strong: 15 23 42;
+  --ui-strongHover: 30 41 59;
+  --ui-infoBg: 225 239 255;
+  --ui-info: 29 78 180;
+  --ui-infoLine: 147 197 253;
+  --ui-successBg: 220 252 231;
+  --ui-success: 21 101 52;
+  --ui-successLine: 134 239 172;
+  --ui-warningBg: 255 243 214;
+  --ui-warning: 133 57 10;
+  --ui-warningLine: 240 177 87;
+  --ui-dangerBg: 254 232 232;
+  --ui-danger: 153 27 27;
+  --ui-dangerLine: 252 165 165;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+:root.dark {
+  color-scheme: dark;
+  --ui-page: 13 19 31;
+  --ui-surface: 24 34 51;
+  --ui-subtle: 29 41 60;
+  --ui-raised: 35 48 69;
+  --ui-selected: 47 63 86;
+  --ui-ink: 241 245 249;
+  --ui-secondary: 211 222 236;
+  --ui-muted: 184 200 220;
+  --ui-line: 73 92 117;
+  --ui-brand: 117 48 21;
+  --ui-sidebar: 48 31 29;
+  --ui-strong: 56 76 105;
+  --ui-strongHover: 70 91 121;
+  --ui-infoBg: 23 52 88;
+  --ui-info: 165 211 255;
+  --ui-infoLine: 54 103 164;
+  --ui-successBg: 15 61 50;
+  --ui-success: 134 239 172;
+  --ui-successLine: 34 128 89;
+  --ui-warningBg: 74 48 20;
+  --ui-warning: 255 214 138;
+  --ui-warningLine: 158 99 32;
+  --ui-dangerBg: 81 33 45;
+  --ui-danger: 255 183 189;
+  --ui-dangerLine: 156 68 85;
 }
-
-/* @media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-} */
 
 body {
-  background: var(--background);
-  color: var(--foreground);
+  background: rgb(var(--ui-page));
+  color: rgb(var(--ui-ink));
   font-family: var(--font-sans), Arial, Helvetica, sans-serif, 'Poppins';
 }
+
+@layer base {
+  input, textarea, select, option, dialog {
+    color: rgb(var(--ui-ink));
+    background-color: rgb(var(--ui-surface));
+  }
+  input::placeholder, textarea::placeholder {
+    opacity: 1;
+    color: rgb(var(--ui-muted));
+  }
+  :focus-visible { outline: 2px solid rgb(var(--ui-info)); outline-offset: 2px; }
+}
+
+dialog, [role="dialog"], [role="alertdialog"], [role="menu"] {
+  color: rgb(var(--ui-ink));
+  color-scheme: inherit;
+}
+dialog::backdrop { background-color: rgb(0 0 0 / 55%); }
+button:disabled:not([aria-busy]), input[type="submit"]:disabled {
+  cursor: not-allowed;
+}
+button:disabled[class*="disabled:opacity-"], input[type="submit"]:disabled[class*="disabled:opacity-"] {
+  background-color: rgb(var(--ui-selected));
+  color: rgb(var(--ui-secondary));
+  opacity: 1;
+}
+.recharts-cartesian-axis-tick-value { fill: rgb(var(--ui-secondary)); }
+.recharts-cartesian-grid line { stroke: rgb(var(--ui-line)); }
+.recharts-legend-item-text, .recharts-tooltip-item { color: rgb(var(--ui-ink)) !important; }
+.leaflet-container { color-scheme: light; color: #172033; }
+
 
 input[type="number"] {
   -moz-appearance:textfield;

@@ -1,4 +1,5 @@
 "use client";
+import ThemePicker from "@/src/components/ThemePicker";
 import { useEffect, useRef, useState } from "react";
 import ProfileDropDown from "../ProfileDropDown";
 import { SideBar } from "./SideBar";
@@ -63,6 +64,7 @@ export const Header = () => {
           </button>
 
           <div className="flex items-center gap-2 lg:gap-3 ml-auto">
+            <ThemePicker />
             <NotificationBell />
             <ProfileDropDown />
           </div>

@@ -52,7 +52,7 @@ const ForgotPassword = ({setActiveState}:{setActiveState: (e: string) => void;})
             <input type="submit" value="Kirim" disabled={isSubmitting || loading} className={`${styles.button} my-2 text-white`}/>
             <br />
             <h5 className='text-center pt-4 font-Poppins text-[14px]'>
-                Atau kembali ke <span className='text-[#2190ff] cursor-pointer' onClick={() => setActiveState('Login')}>Login</span>
+                Atau kembali ke <span className='text-blue-700 cursor-pointer' onClick={() => setActiveState('Login')}>Login</span>
             </h5>
         </form>
     </div>

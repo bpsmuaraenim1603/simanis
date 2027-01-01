@@ -775,7 +775,7 @@ export default function Partners() {
                           rejectNote: "",
                         });
                       }}
-                      className="px-4 py-2 bg-red-500 text-white rounded hover:bg-red-600"
+                      className="px-4 py-2 bg-red-700 text-white rounded hover:bg-red-800"
                       type="button"
                     >
                       Tutup
@@ -788,7 +788,7 @@ export default function Partners() {
                     setIsModalOpen(false);
                     setSelectedJobLetter(null);
                   }}
-                  className="px-4 py-2 bg-red-500 text-white rounded hover:bg-red-600 flex justify-center w-full mt-2"
+                  className="px-4 py-2 bg-red-700 text-white rounded hover:bg-red-800 flex justify-center w-full mt-2"
                   type="button"
                 >
                   Tutup

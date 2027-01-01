@@ -206,7 +206,7 @@ function IconButton({
     "inline-flex items-center justify-center rounded-md border px-2 py-1 transition disabled:opacity-60 disabled:cursor-not-allowed";
   const variants: Record<string, string> = {
     primary: "bg-gray-900 text-white border-gray-900 hover:bg-gray-800",
-    danger: "bg-red-600 text-white border-red-600 hover:bg-red-500",
+    danger: "bg-red-600 text-white border-red-600 hover:bg-red-700",
     neutral: "bg-white text-gray-700 border-gray-200 hover:bg-gray-50",
   };
   return (
@@ -1700,7 +1700,7 @@ export default function Admin() {
     <div className="max-w-screen-xl mx-auto px-3 sm:px-6 md:px-8 py-6 space-y-4 font-Poppins">
       {checkingDelete && <p role="status">Memeriksa data terkait…</p>}
       <dialog ref={deletionDialog} aria-labelledby="delete-title"
-        className="m-auto w-[92vw] max-w-md max-h-[90vh] rounded-xl bg-white p-5 text-sm shadow-xl backdrop:bg-black/50"
+        className="m-auto w-[92vw] max-w-md max-h-[90vh] rounded-xl bg-white p-5 text-sm text-gray-900 shadow-xl backdrop:bg-black/50"
         onCancel={e=>{if(savingDelete)e.preventDefault()}}
         onClose={()=>setPendingDelete(null)}>
         {pendingDelete && <>
@@ -1723,7 +1723,7 @@ export default function Admin() {
             <button type="button" autoFocus disabled={savingDelete} className="rounded border px-3 py-2"
               onClick={()=>deletionDialog.current?.close()}>{pendingDelete.blockers.length?"Tutup":"Batal"}</button>
             {!pendingDelete.blockers.length && <button type="button" disabled={savingDelete}
-              className="rounded bg-red-700 px-3 py-2 font-medium text-white disabled:opacity-40"
+              className="rounded bg-red-700 px-3 py-2 font-medium text-white disabled:bg-gray-200 disabled:text-gray-700 disabled:cursor-not-allowed"
               onClick={confirmDelete}>{savingDelete?"Menghapus…":"Hapus permanen"}</button>}
           </div>
         </>}
@@ -2085,7 +2085,7 @@ export default function Admin() {
           />
 
           <dialog ref={zipDialog} aria-labelledby="zip-delete-title"
-            className="m-auto w-[92vw] max-w-md rounded-xl bg-white p-5 text-sm shadow-xl backdrop:bg-black/50"
+            className="m-auto w-[92vw] max-w-md rounded-xl bg-white p-5 text-sm text-gray-900 shadow-xl backdrop:bg-black/50"
             onCancel={e => { if (deletingZip) e.preventDefault(); }}
             onClose={() => { setDriveConfirmed(false); setZipTarget(null); }}>
             <h2 id="zip-delete-title" className="text-lg font-semibold">Hapus arsip ZIP dari SIMANIS?</h2>
@@ -2100,7 +2100,7 @@ export default function Admin() {
             <div className="mt-5 flex justify-end gap-2">
               <button type="button" className="rounded border px-3 py-2" disabled={deletingZip}
                 onClick={() => zipDialog.current?.close()}>Batal</button>
-              <button type="button" className="rounded bg-red-700 px-3 py-2 font-medium text-white disabled:opacity-40"
+              <button type="button" className="rounded bg-red-700 px-3 py-2 font-medium text-white disabled:bg-gray-200 disabled:text-gray-700 disabled:cursor-not-allowed"
                 disabled={!driveConfirmed || !zipTarget || deletingZip} onClick={removeZip}>
                 {deletingZip ? "Menghapus…" : "Hapus permanen"}
               </button>

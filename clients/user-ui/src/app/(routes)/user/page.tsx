@@ -5,12 +5,14 @@ import { GET_USER_PROGRESS_BY_USER_ID_LITE } from "@/src/graphql/actions/find-us
 import { GET_USER_PROGRESS_BY_ID } from "@/src/graphql/actions/find-userprogress-byid.action";
 import { PATCH_USER_SAMPLES } from "@/src/graphql/actions/patch-usersamples.action";
 import useUser from "@/src/hooks/useUser";
-import { useLazyQuery, useMutation } from "@apollo/client";
+import { OfflinePanel, useOnline } from "@/src/components/OfflinePanel";
+import { send, useFieldPhoto } from "@/src/utils/fieldApi";
+import { useApolloClient, useLazyQuery, useMutation } from "@apollo/client";
 import { Dialog, Transition } from "@headlessui/react";
 import { useRouter } from "next/navigation";
 import React, { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
-import exifr from "exifr";
+import {ensurePhotoIsToday} from "@/src/utils/fieldPhoto";
 import dynamic from "next/dynamic";
 import { getRoles } from "@/src/utils/roles";
 import { useSampleDrafts } from "@/src/hooks/useSampleDrafts";
@@ -21,6 +23,8 @@ type ViewMode = "list" | "detail";
 export default function UserPage() {
   const { user, loading } = useUser();
   const router = useRouter();
+  const client = useApolloClient();
+  const online = useOnline();
 
   const ALLOWED = new Set(["Superadmin", "User"]);
 
@@ -74,7 +78,7 @@ export default function UserPage() {
   const [fetchUPById, { data: upByIdData, loading: upDetailLoading }] =
     useLazyQuery(GET_USER_PROGRESS_BY_ID, { fetchPolicy: "network-only" });
   useEffect(() => {
-    if (user?.id) fetchUserProgress({ variables: { userId: user.id } });
+    if (user?.id) fetchUserProgress();
   }, [user?.id, fetchUserProgress]);
   const [patchUserSamples] = useMutation(PATCH_USER_SAMPLES);
   const [editableSamples, setEditableSamples] = useState<any[]>([]);
@@ -258,7 +262,7 @@ export default function UserPage() {
       const byBlock = filtered.find(
         (up: any) => String(up?.blockCount ?? "").trim() === blk,
       );
-      return byBlock ?? filtered[0];
+      return byBlock;
     }
     return filtered[0];
   }, [
@@ -280,30 +284,23 @@ export default function UserPage() {
   const currentUserProgressId =
     currentUP?.id || updateUserProgressForm.userProgressId || "";
 
-  const {
-    drafts,
-    loading: draftsLoading,
-    upsertDraft,
-    removeDraft,
-    clearAllDrafts,
-  } = useSampleDrafts(currentUserProgressId);
+  const { drafts, removeDraft } = useSampleDrafts(currentUserProgressId);
+  useEffect(() => {
+    setEditableSamples([]);
+    if (!currentUP?.id || !selectedBlock || viewMode!=="detail") return;
+    void fetchUPById({variables:{userProgressId:currentUP.id},fetchPolicy:navigator.onLine?"network-only":"cache-only"});
+  },[currentUP?.id, selectedBlock, viewMode,fetchUPById]);
+  const detail = selectedBlock && currentUP?.id && upByIdData?.userProgressById?.id===currentUP?.id ? upByIdData.userProgressById : undefined;
+  const photoUrl=useFieldPhoto(editableSamples.find(s=>s.id===activeSampleId),showCacahModal,online);
 
   useEffect(() => {
-    if (!currentUP?.id) {
-      setEditableSamples([]);
-      return;
-    }
-    fetchUPById({ variables: { userProgressId: currentUP.id } });
-  }, [currentUP?.id]);
-
-  useEffect(() => {
-    const full = upByIdData?.userProgressById;
+    const full = detail;
     const samples = full?.samples ?? [];
     const sorted = [...samples].sort(
       (a: any, b: any) => Number(a.nus) - Number(b.nus),
     );
     setEditableSamples(sorted.map((s: any) => ({ ...s })));
-  }, [upByIdData]);
+  }, [detail]);
 
   useEffect(() => {
     function applyFromUrl() {
@@ -570,45 +567,6 @@ export default function UserPage() {
     );
   }
 
-  function isSameLocalDay(a: Date, b: Date) {
-    return (
-      a.getFullYear() === b.getFullYear() &&
-      a.getMonth() === b.getMonth() &&
-      a.getDate() === b.getDate()
-    );
-  }
-
-  async function ensurePhotoIsToday(file: File) {
-    let exifDate: any = null;
-
-    try {
-      const exif = await exifr.parse(file, {
-        tiff: true,
-        exif: true,
-        gps: false,
-      });
-      exifDate =
-        exif?.DateTimeOriginal || exif?.CreateDate || exif?.ModifyDate || null;
-    } catch {
-      exifDate = null;
-    }
-
-    if (!exifDate) {
-      throw new Error(
-        "Tanggal foto tidak bisa diverifikasi. Ambil foto baru dari kamera ya.",
-      );
-    }
-
-    const photoDate = new Date(exifDate);
-    const today = new Date();
-
-    if (!isSameLocalDay(photoDate, today)) {
-      throw new Error(
-        "Foto bukan dari hari ini. Tolong ambil foto baru hari ini ya.",
-      );
-    }
-  }
-
   function openViewModal(sampleId: string) {
     const s = getSampleById(sampleId);
     if (!s) return toast.error("Sample tidak ditemukan.");
@@ -678,19 +636,9 @@ export default function UserPage() {
     if (!isLocationConfirmed)
       return toast.error("Centang konfirmasi lokasi dulu ya.");
 
-    try {
-      await upsertDraft({
-        tempId: activeSampleId ?? undefined,
-        nus: isAddMode ? "" : String(activeSample?.nus ?? ""),
-        identity: nextIdentity,
-        geoLat: draftLat ?? null,
-        geoLng: draftLng ?? null,
-        photoBlob: draftPhotoFile ?? null,
-      });
-    } catch {}
-
+    if(!detail||!online) return toast.error("Gunakan Ruang lapangan untuk blok yang sudah disiapkan offline.");
+    if(!isAddMode&&(!activeSample?.updatedAt||activeSample.approvalStatus==="Disetujui"))return toast.error("Muat ulang sampel.");
     setSavingModal(true);
-
     try {
       const photo = draftPhotoFile && photoMode !== "TIDAK_PERLU"
         ? await compressSamplePhoto(draftPhotoFile) : undefined;
@@ -698,26 +646,15 @@ export default function UserPage() {
         identity: nextIdentity, cacahStatus: "Selesai", approvalStatus: "Menunggu",
         geoLat: draftLat, geoLng: draftLng, geoCapturedAt: new Date().toISOString(),
       };
-      await patchUserSamples({
-        variables: {
-          photo,
-          input: {
-            userProgressId,
-            ...(isAddMode
-              ? { createSamples: [{ ...sample, nus: nextNus(editableSamples) }] }
-              : { updateSamples: [{ ...sample, id: activeSampleId }] }),
-          },
-        },
-      });
-      if (activeSampleId) await removeDraft(activeSampleId);
-      toast.success(isAddMode ? "Sampel berhasil ditambahkan" : "Sampel berhasil disimpan");
-
+      const input={userProgressId,...(isAddMode
+        ? {createSamples:[{...sample,nus:nextNus(editableSamples)}]}
+        : {updateSamples:[{...sample,id:activeSampleId}]})};
+      await send(client,user!.id,detail.subSurveyActivityId,activeSample?.updatedAt??"",input,photo);
+      if(activeSampleId)void removeDraft(activeSampleId).catch(()=>{});
+      toast.success("Sampel tersimpan di server.");
       closeCacahModal();
-      await fetchUserProgress({ variables: { userId: user!.id } });
-    } catch (e: any) {
-      toast.error("Gagal menyimpan");
-      showApolloError(e);
-      await fetchUserProgress({ variables: { userId: user!.id } });
+    } catch(e:any) {
+      toast.error(e?.networkError?"Belum terkirim. Pertahankan formulir dan periksa jaringan.":e?.graphQLErrors?.[0]?.message?.slice(0,180)??"Gagal menyimpan. Periksa kembali isian.");
     } finally {
       setSavingModal(false);
     }
@@ -735,23 +672,6 @@ export default function UserPage() {
 
     setResettingId(sampleId);
     const toastId = toast.loading("Mereset pencacahan...");
-
-    setEditableSamples((prev) =>
-      prev.map((s, i) =>
-        i === sampleIndex
-          ? {
-              ...s,
-              cacahStatus: "Belum_Cacah",
-              geoLat: null,
-              geoLng: null,
-              geoCapturedAt: null,
-              photoPath: null,
-              photoCapturedAt: null,
-              photoSignedUrl: null,
-            }
-          : s,
-      ),
-    );
 
     try {
       await patchUserSamples({
@@ -774,11 +694,9 @@ export default function UserPage() {
       });
 
       toast.success("Berhasil direset", { id: toastId });
-      await fetchUserProgress({ variables: { userId: user!.id } });
     } catch (e: any) {
       toast.error("Gagal reset", { id: toastId });
       showApolloError(e);
-      await fetchUserProgress({ variables: { userId: user!.id } });
     } finally {
       setResettingId(null);
     }
@@ -822,6 +740,8 @@ export default function UserPage() {
       <div className="bg-orange-50 rounded-lg p-3 md:p-4 font-bold text-lg md:text-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 shadow-md">
         <span>Panel Petugas</span>
       </div>
+      <OfflinePanel owner={user.id} detail={detail}/>
+      {selectedBlock && !detail && !upDetailLoading && <p role="alert" className="text-red-700">Rincian belum tersedia. Periksa jaringan atau buka salinan di Ruang lapangan.</p>}
 
       <div className="bg-blue-100 rounded-lg p-4 shadow-md">
         <form onSubmit={(e) => e.preventDefault()} className="space-y-3">
@@ -1017,7 +937,7 @@ export default function UserPage() {
                 <h3 className="font-semibold">
                   Daftar Sampel ({editableSamples.length} Baris)
                 </h3>
-                {!archived && isListingActivity && (
+                {detail && online && !archived && isListingActivity && (
                   <button
                     type="button"
                     onClick={openAddSampleModal}
@@ -1124,7 +1044,7 @@ export default function UserPage() {
                                     type="button"
                                     onClick={() => resetCacah(s.id)}
                                     disabled={
-                                      resettingId === s.id ||
+                                      !online || resettingId === s.id ||
                                       locatingId === s.id ||
                                       archived || !isDone ||
                                       isApproved
@@ -1445,7 +1365,7 @@ export default function UserPage() {
                         </div>
                         </>}
                         {archived ? <div className="text-xs">{archiveLabel}.</div> :
-                          (photoMode !== "TIDAK_PERLU" || activeSample?.photoSignedUrl) && <>
+                          (photoMode !== "TIDAK_PERLU" || photoUrl) && <>
                         {/* PREVIEW FOTO */}
                         <div className="mt-2 space-y-2">
                           {draftPhotoPreview ? (
@@ -1473,18 +1393,18 @@ export default function UserPage() {
                                 </button>
                               </div>
                             </div>
-                          ) : activeSample?.photoSignedUrl ? (
+                          ) : photoUrl ? (
                             <div className="rounded-md border p-2">
                               <div className="text-xs text-gray-500 mb-2">
                                 Foto tersimpan
                               </div>
                               <img
-                                src={activeSample.photoSignedUrl}
+                                src={photoUrl}
                                 alt="Foto tersimpan"
                                 className="w-full max-h-64 object-contain rounded-md"
                               />
                               <a
-                                href={activeSample.photoSignedUrl}
+                                href={photoUrl}
                                 target="_blank"
                                 rel="noreferrer"
                                 className="text-xs text-blue-600 hover:underline inline-block mt-2"
@@ -1494,7 +1414,7 @@ export default function UserPage() {
                             </div>
                           ) : (
                             <div className="text-xs opacity-70">
-                              Belum ada foto.
+                              {activeSample?.photoPath?"Pratinjau foto belum tersedia.":"Belum ada foto."}
                             </div>
                           )}
                         </div>

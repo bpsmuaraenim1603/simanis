@@ -259,6 +259,9 @@ export class UserProgressPageType {
 
 @ObjectType()
 export class UserSampleType {
+  @Field(() => GraphQLISODateTime)
+  updatedAt!: Date;
+
   @Field(() => ID)
   id!: string;
 

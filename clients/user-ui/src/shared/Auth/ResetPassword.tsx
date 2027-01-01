@@ -88,7 +88,7 @@ const ResetPassword = ({
             )}
           </div>
           {errors.password && (
-            <span className="text-red-500">{`${errors.password.message}`}</span>
+            <span className="text-red-700">{`${errors.password.message}`}</span>
           )}
           <div className="w-full mt-5 relative mb-1">
             <label
@@ -118,7 +118,7 @@ const ResetPassword = ({
             )}
           </div>
           {errors.confirmPassword && (
-            <span className="text-red-500">{`${errors.confirmPassword.message}`}</span>
+            <span className="text-red-700">{`${errors.confirmPassword.message}`}</span>
           )}
           <br />
           <input

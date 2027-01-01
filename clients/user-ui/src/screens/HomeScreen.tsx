@@ -1,4 +1,5 @@
 "use client";
+import ThemePicker from "@/src/components/ThemePicker";
 import React, { useEffect } from "react";
 import BPS from "../../public/BPS.png";
 import AuthScreen from "./AuthScreen";
@@ -44,6 +45,7 @@ function HomeScreen() {
             Badan Pusat Statistik <br />
             Kabupaten Muara Enim
           </h1>
+          <div className="ml-auto"><ThemePicker /></div>
         </div>
       </div>
 

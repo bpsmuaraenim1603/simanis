@@ -241,7 +241,7 @@ function Dashboard() {
                   interval={0}
                 />
                 <YAxis />
-                <Tooltip />
+                <Tooltip contentStyle={{ background: "rgb(var(--ui-surface))", color: "rgb(var(--ui-ink))", borderColor: "rgb(var(--ui-line))" }} cursor={{fill:"rgb(var(--ui-selected))"}} />
                 <Legend />
                 <Bar
                   dataKey="targetSample"

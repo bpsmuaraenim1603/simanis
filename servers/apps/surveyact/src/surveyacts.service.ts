@@ -1,4 +1,5 @@
 import { activityPlan, teamPlan, checkPlan } from './deletion-plan';
+import { checkSync, canReview, SyncRequest } from './field-sync';
 import { indicatorAccess, validateActivityIki } from './indicators';
 import {
   allocate,
@@ -1226,16 +1227,40 @@ export class SurveyActivityService {
     return { items, total, page: safePage, pageSize: safePageSize };
   }
 
-  async getUserProgressSurveyByUserId(userId: string) {
+  async supervisorActivities(actorId:string) {
+    if(!actorId) throw new ForbiddenException();
+    const u=await this.prisma.user.findUniqueOrThrow({where:{id:actorId}, select:{roles:true,primaryRole:true}});
+    const roles=new Set<string>([...u.roles,u.primaryRole]);
+    if(!['Admin','Superadmin','Supervisor'].some(r=>roles.has(r))) throw new ForbiddenException();
+    const rows=await this.prisma.subSurveyActivity.findMany({
+      where:roles.has('Superadmin')?{}:{UserProgress:{some:{progressRole:'PETUGAS',superVisorId:actorId}}},
+      select:{id:true,name:true,startDate:true,endDate:true,activityType:true,surveyActivityId:true,
+        photos:{select:{archive:true,archiveDeletedAt:true,archiveDeleteStartedAt:true,total:true,nextAttempt:true,failed:true}}}
+    });
+    return rows.map(({photos,...a})=>({...a,photosArchived:!!photos?.archive&&!photos.archiveDeleteStartedAt,
+      archivedCount:photos?.total??0,archiveFailed:!!photos?.failed,archiveQueued:!!photos?.nextAttempt,
+      archiveState:photos?.archiveDeletedAt?'DIHAPUS':photos?.archiveDeleteStartedAt?'PENGHAPUSAN':null}));
+  }
+
+  async fieldPhoto(id:string,actorId:string) {
+    if(!actorId) throw new ForbiddenException();
+    const sample=await this.prisma.userSample.findUniqueOrThrow({where:{id},select:{
+      photoPath:true,userProgress:{select:{userId:true,superVisorId:true}}}});
+    const up=sample.userProgress;
+    if(up.userId!==actorId && !await canReview(this.prisma,actorId,up.superVisorId)) throw new ForbiddenException();
+    return this.getSamplePhotoSignedUrl(sample.photoPath);
+  }
+
+  async getUserProgressSurveyByUserId(userId: string, lite=false) {
     const rows = await this.prisma.userProgress.findMany({
-      where: { userId },
+      where: { userId, ...(lite ? {progressRole: 'PETUGAS' as const} : {}) },
       include: {
-        user: true,
+        user: !lite,
         subSurveyActivity: {include:{photos:true}},
         district: true,
         village: true,
-        supervisor: true,
-        samples: true,
+        supervisor: !lite,
+        samples: !lite,
       },
     });
     const decorate = (row: NonNullable<typeof rows[number]>) => ({
@@ -1695,13 +1720,17 @@ export class SurveyActivityService {
     });
   }
 
-  async patchUserSamples(input: PatchUserSamplesDTO, actorId?: string, file?: FileUpload) {
+  async patchUserSamples(input: PatchUserSamplesDTO, actorId?: string, file?: FileUpload, sync?: SyncRequest) {
     const { userProgressId, updateSamples, createSamples, deleteSampleIds } =
       input;
 
     const up = await this.prisma.userProgress.findUniqueOrThrow({where:{id:userProgressId}});
     const activityId = up.subSurveyActivityId;
     if(!activityId) throw new BadRequestException('Kegiatan tidak ditemukan.');
+    if(sync && file) {
+      const replay = await checkSync(this.prisma,up,actorId,input,sync,true);
+      if(replay) return {...up,samples:[replay]};
+    }
     const sampleId = updateSamples?.[0]?.id ?? randomUUID();
     let uploaded: string | undefined;
     const obsolete: string[]=[];
@@ -1716,12 +1745,24 @@ export class SurveyActivityService {
     }
     try {
     const result=await this.prisma.$transaction(async (tx) => {
-      const config=await lockPhotos(tx,activityId);
+      // Permit different blocks in parallel while excluding archiving and activity deletion.
+      if(sync) {
+        await tx.$queryRaw`SELECT id FROM "SubSurveyActivity" WHERE id = ${activityId} FOR SHARE`;
+        await tx.$queryRaw`SELECT id FROM "UserProgress" WHERE id = ${userProgressId} FOR UPDATE`;
+      }
+      const config=sync ? await tx.activityPhotos.findUnique({where:{activityId}}) : await lockPhotos(tx,activityId);
       if(file && (await tx.subSurveyActivity.findUniqueOrThrow({where:{id:activityId}})).status==='SELESAI')
         throw new BadRequestException('Kegiatan telah selesai. Unggahan foto ditutup.');
       const current=await tx.userProgress.findUniqueOrThrow({where:{id:userProgressId}});
       if(current.subSurveyActivityId!==activityId || current.userId!==up.userId)
         throw new BadRequestException('Penugasan berubah. Muat ulang halaman.');
+      if(sync) {
+        const replay=await checkSync(tx,current,actorId,input,sync,!!file);
+        if(replay) {
+          if(uploaded) obsolete.push(uploaded);
+          return {...current,samples:[replay]};
+        }
+      }
       const policy=config?.policy??'OPSIONAL';
       if((config?.archive || config?.archiveDeletedAt) && (createSamples?.length || deleteSampleIds?.length))
         throw new BadRequestException('Kegiatan telah diarsipkan.');
@@ -1755,6 +1796,7 @@ export class SurveyActivityService {
         await tx.userSample.createMany({
           data: createSamples.map((s) => ({
             userProgressId,
+            ...(sync && {id:sampleId}),
             ...(uploaded && {id:sampleId,photoPath:uploaded,photoCapturedAt:new Date()}),
             nus: s.nus,
             identity: s.identity,
@@ -1808,26 +1850,19 @@ export class SurveyActivityService {
         for(const item of willDelete) if(item.photoPath) obsolete.push(item.photoPath);
       }
 
-      const all = await tx.userSample.findMany({
-        where: { userProgressId },
+      const totals = await tx.userSample.groupBy({
+        by:['cacahStatus','approvalStatus'], where:{userProgressId}, _count:{_all:true}
       });
-
-      await tx.userProgress.update({
-        where: { id: userProgressId },
-        data: {
-          totalAssigned: all.length,
-          submitCount: all.filter((s) => s.cacahStatus === 'Selesai').length,
-          approvedCount: all.filter((s) => s.approvalStatus === 'Disetujui')
-            .length,
-          rejectedCount: all.filter((s) => s.approvalStatus === 'Ditolak')
-            .length,
-        },
-      });
-
-      return tx.userProgress.findUnique({
-        where: { id: userProgressId },
-        include: { samples: true },
-      });
+      const counts={totalAssigned:0,submitCount:0,approvedCount:0,rejectedCount:0};
+      for(const group of totals) {
+        const n=group._count._all;
+        counts.totalAssigned+=n;
+        if(group.cacahStatus==='Selesai') counts.submitCount+=n;
+        if(group.approvalStatus==='Disetujui') counts.approvedCount+=n;
+        if(group.approvalStatus==='Ditolak') counts.rejectedCount+=n;
+      }
+      return tx.userProgress.update({where:{id:userProgressId},data:counts,
+        include:{samples:sync?{where:{id:sampleId}}:true}});
     });
       if(obsolete.length) await this.storage.removeSampleFiles(obsolete).catch(()=>undefined);
       return result;
@@ -2034,11 +2069,6 @@ export class SurveyActivityService {
     }
 
     const bucket = process.env.SUPABASE_SAMPLE_BUCKET || 'sample-photos';
-
-    const { data: b } = await supabase.storage.getBucket(bucket);
-    if (!b) {
-      throw new BadRequestException('Bucket belum tersedia: ' + bucket);
-    }
 
     const key = `samples/${activityId}/${userId}/${sampleId}/${randomUUID()}${ext || '.jpg'}`;
     const stream = createReadStream();

@@ -6,7 +6,7 @@ import {
   DropdownMenu,
   DropdownTrigger,
 } from "@heroui/react";
-import { useMutation, useQuery } from "@apollo/client";
+import { useLazyQuery, useMutation, useQuery } from "@apollo/client";
 import { Bell } from "lucide-react";
 import { useMemo, useState } from "react";
 import toast from "react-hot-toast";
@@ -87,16 +87,16 @@ export default function NotificationBell() {
     GET_MY_UNREAD_NOTIFICATION_COUNT,
     {
       fetchPolicy: "cache-and-network",
-      pollInterval: 30000,
+      pollInterval: 60000,
+      skipPollAttempt: () => document.hidden || !navigator.onLine,
     }
   );
 
-  const { data: listData, refetch: refetchList } = useQuery(
+  const [refetchList, {data:listData}] = useLazyQuery(
     GET_MY_NOTIFICATIONS,
     {
       variables: { take: 10 },
-      fetchPolicy: "cache-and-network",
-      pollInterval: 30000,
+      fetchPolicy: "network-only",
     }
   );
 
@@ -197,12 +197,12 @@ export default function NotificationBell() {
             <DropdownItem
               key={n.id}
               onClick={() => handleItemClick(n)}
-              className={n.isRead ? "opacity-90" : "bg-orange-50"}
+              className={n.isRead ? "bg-white" : "bg-orange-50"}
             >
               <div className="flex flex-col gap-1">
                 <div className="flex items-start justify-between gap-2">
                   <p
-                    className={`text-sm ${n.isRead ? "font-medium" : "font-semibold"}`}
+                    className={`text-sm whitespace-normal break-words ${n.isRead ? "font-medium" : "font-semibold"}`}
                   >
                     {n.title}
                   </p>
@@ -211,7 +211,7 @@ export default function NotificationBell() {
                   </span>
                 </div>
                 {n.actorName || n.body ? (
-                  <p className="text-xs text-gray-600 line-clamp-2">
+                  <p className="text-xs text-gray-600 whitespace-normal break-words">
                     {n.actorName ? `${n.actorName}: ` : ""}
                     {n.body || ""}
                   </p>

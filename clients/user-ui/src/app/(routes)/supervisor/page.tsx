@@ -12,11 +12,11 @@ import {
 } from "@apollo/client";
 import useUser from "@/src/hooks/useUser";
 import { useRouter } from "next/navigation";
-import { GET_ALL_SURVEY_ACTIVITIES } from "@/src/graphql/actions/find-allsurveyact.action";
-import { GET_ALL_SUB_SURVEY_ACTIVITIES } from "@/src/graphql/actions/find-allsubsurveyact.action";
+import { OfflinePanel, useOnline } from "@/src/components/OfflinePanel";
+import { send, useFieldPhoto, SUPERVISOR_ACTIVITIES } from "@/src/utils/fieldApi";
 import { GET_USER_PROGRESS_PAGE_BY_SUBSURVEY_ID } from "@/src/graphql/actions/find-usersurveyprogress-page.action";
 import { GET_USER_PROGRESS_BY_ID } from "@/src/graphql/actions/find-userprogress-byid.action";
-import { PATCH_USER_SAMPLES } from "@/src/graphql/actions/patch-usersamples.action";
+
 import { getRoles } from "@/src/utils/roles";
 
 /* ========= Types (minimal & sesuai query) ========= */
@@ -113,19 +113,12 @@ export default function SupervisorManagePage() {
     }
   }, [userLoading, currentUser, allowed, router]);
 
-  const { data: saData, loading: saLoading } = useQuery(
-    GET_ALL_SURVEY_ACTIVITIES,
-    {
-      fetchPolicy: "cache-and-network",
-    },
-  );
-
-  const [allSubActivities, setAllSubActivities] = useState<SubSurveyActivity[]>(
-    [],
-  );
-  const [subsLoading, setSubsLoading] = useState(false);
-  const [assignedSubIds, setAssignedSubIds] = useState<Set<string>>(new Set());
-  const [assignedLoading, setAssignedLoading] = useState(false);
+  const online=useOnline();
+  const {data:saData,loading:saLoading,error:teamError,refetch:reloadTeams}=useQuery(SUPERVISOR_ACTIVITIES,{
+    skip:!currentUser?.id||!allowed,fetchPolicy:"cache-and-network"
+  });
+  const allSubActivities:SubSurveyActivity[]=saData?.supervisorSurveyActivities??[];
+  const [patching,setPatching]=useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>("activity");
   const [subSurveyActivityId, setSubSurveyActivityId] = useState("");
   const [page, setPage] = useState(1);
@@ -140,48 +133,6 @@ export default function SupervisorManagePage() {
   const [qActivity, setQActivity] = useState("");
   const [qPetugas, setQPetugas] = useState("");
 
-  useEffect(() => {
-    async function loadAllSubs() {
-      const surveyActivities: SurveyActivity[] =
-        saData?.allSurveyActivities ?? [];
-      if (!surveyActivities.length) {
-        setAllSubActivities([]);
-        return;
-      }
-
-      setSubsLoading(true);
-      try {
-        const results = await Promise.all(
-          surveyActivities.map((sa) =>
-            apollo.query({
-              query: GET_ALL_SUB_SURVEY_ACTIVITIES,
-              variables: { surveyActivityId: sa.id },
-              fetchPolicy: "network-only",
-            }),
-          ),
-        );
-
-        const merged: SubSurveyActivity[] = results
-          .flatMap(
-            (r) => (r.data?.subSurveyActivityById ?? []) as SubSurveyActivity[],
-          )
-          .filter(Boolean);
-
-        const map = new Map<string, SubSurveyActivity>();
-        for (const s of merged) if (s?.id) map.set(s.id, s);
-        setAllSubActivities(Array.from(map.values()));
-      } catch (e: any) {
-        console.error(e);
-        toast.error("Gagal memuat daftar kegiatan.");
-        setAllSubActivities([]);
-      } finally {
-        setSubsLoading(false);
-      }
-    }
-
-    loadAllSubs();
-  }, [saData, apollo]);
-
   const [fetchUPPage, { data: upPageData, loading: upLoading }] = useLazyQuery(
     GET_USER_PROGRESS_PAGE_BY_SUBSURVEY_ID,
     { fetchPolicy: "network-only" },
@@ -189,11 +140,6 @@ export default function SupervisorManagePage() {
 
   const [fetchUPById, { data: upByIdData, loading: upDetailLoading }] =
     useLazyQuery(GET_USER_PROGRESS_BY_ID, { fetchPolicy: "network-only" });
-
-  const [patchUserSamples, { loading: patching }] = useMutation(
-    PATCH_USER_SAMPLES,
-    { fetchPolicy: "no-cache" },
-  );
 
   const supervisorId = currentUser?.id ?? "";
 
@@ -271,12 +217,7 @@ export default function SupervisorManagePage() {
       isTodayInRange(s.startDate, s.endDate),
     );
 
-    const scoped = isSuperadmin
-      ? inSchedule
-      : assignedSubIds.size
-        ? inSchedule.filter((s) => assignedSubIds.has(s.id))
-        : [];
-
+    const scoped = inSchedule;
     const keyword = qActivity.trim().toLowerCase();
     const filtered = !keyword
       ? scoped
@@ -297,7 +238,7 @@ export default function SupervisorManagePage() {
       const bStart = b?.startDate ? new Date(b.startDate).getTime() : 0;
       return bStart - aStart;
     });
-  }, [allSubActivities, assignedSubIds, isSuperadmin, qActivity]);
+  }, [allSubActivities, qActivity]);
 
   function readStateFromUrl() {
     if (typeof window === "undefined") {
@@ -410,7 +351,8 @@ export default function SupervisorManagePage() {
 
     setPage(1);
     setRowsCache([]);
-    fetchBlocks(subSurveyActivityId, qPetugas);
+    const delay=window.setTimeout(()=>fetchBlocks(subSurveyActivityId,qPetugas),qPetugas?350:0);
+    return ()=>window.clearTimeout(delay);
   }, [viewMode, subSurveyActivityId, qPetugas, isSuperadmin, supervisorId]);
 
   const currentUP: UserProgressRow | undefined = useMemo(() => {
@@ -518,52 +460,6 @@ export default function SupervisorManagePage() {
   }, [detailModal]);
 
   useEffect(() => {
-    async function prefetchAssignedActivities() {
-      if (!currentUser?.id) return;
-      if (!allSubActivities.length) {
-        setAssignedSubIds(new Set());
-        return;
-      }
-
-      if (isSuperadmin) {
-        setAssignedSubIds(new Set(allSubActivities.map((s) => s.id)));
-        return;
-      }
-
-      setAssignedLoading(true);
-      try {
-        const next = new Set<string>();
-        for (const sub of allSubActivities) {
-          const res = await apollo.query({
-            query: GET_USER_PROGRESS_PAGE_BY_SUBSURVEY_ID,
-            variables: {
-              subSurveyActivityId: sub.id,
-              page: 1,
-              pageSize: 1,
-              progressRole: "PETUGAS",
-              superVisorId: currentUser.id,
-            },
-            fetchPolicy: "network-only",
-          });
-
-          const total =
-            res.data?.userProgressPageBySubSurveyActivityId?.total ?? 0;
-          if (total > 0) next.add(sub.id);
-        }
-
-        setAssignedSubIds(next);
-      } catch (e) {
-        console.error(e);
-        setAssignedSubIds(new Set());
-      } finally {
-        setAssignedLoading(false);
-      }
-    }
-
-    prefetchAssignedActivities();
-  }, [apollo, allSubActivities, currentUser?.id, isSuperadmin]);
-
-  useEffect(() => {
     function handlePopState() {
       if (detailModal) {
         setDetailModal(null);
@@ -578,24 +474,21 @@ export default function SupervisorManagePage() {
     sampleId: string,
     status: "Disetujui" | "Ditolak" | "Menunggu",
   ) {
-    if (!currentUP?.id) return toast.error("Pilih blok dulu.");
-    try {
-      await patchUserSamples({
-        variables: {
-          input: {
-            userProgressId: currentUP.id,
-            updateSamples: [{ id: sampleId, approvalStatus: status }],
-          },
-        },
-      });
-      await fetchUPById({ variables: { userProgressId: currentUP.id } });
-      toast.success(
-        status === "Disetujui" ? "Sampel disetujui" : "Sampel dikembalikan",
-      );
-    } catch (e: any) {
-      toast.error(e?.message ?? "Gagal update approval");
+    const sample=approvedSamples.find(s=>s.id===sampleId);
+    if(!navigator.onLine || !currentUP?.id || !currentUser || !sample?.updatedAt) {
+      toast.error("Hubungkan internet dan muat ulang detail sebelum memberikan persetujuan.");return false;
     }
+    setPatching(true);
+    try {
+      await send(apollo,currentUser.id,subSurveyActivityId,sample.updatedAt,
+        {userProgressId:currentUP.id,updateSamples:[{id:sampleId,approvalStatus:status}]},undefined,true);
+      toast.success(status==="Disetujui"?"Sampel disetujui":"Sampel dikembalikan");return true;
+    }catch(e:any){
+      toast.error(e?.networkError?"Gagal menghubungi server. Keputusan tidak diantrekan.":e?.message?.slice(0,160)??"Gagal menyimpan persetujuan.");
+      return false;
+    }finally{setPatching(false)}
   }
+  const photoUrl=useFieldPhoto(activeSample,!!detailModal,online);
 
   if (userLoading) {
     return (
@@ -611,7 +504,7 @@ export default function SupervisorManagePage() {
     return null;
   }
 
-  const disabled = saLoading || subsLoading || upLoading;
+  const disabled = saLoading || upLoading;
 
   return (
     <div className="max-w-screen-xl mx-auto px-3 sm:px-6 md:px-8 py-6 space-y-4 font-Poppins">
@@ -622,6 +515,7 @@ export default function SupervisorManagePage() {
         )}
       </div>
 
+      <OfflinePanel owner={currentUser.id} review detail={viewMode==="detail"&&currentUP?.id===selectedUserProgressId&&currentUP?.samples?currentUP:undefined}/>
       {/* ===== MODE 1: LIST KEGIATAN (seperti User) ===== */}
       {viewMode === "activity" ? (
         <div className="bg-blue-50 rounded-xl p-4 shadow space-y-3">
@@ -643,11 +537,19 @@ export default function SupervisorManagePage() {
             />
           </div>
 
-          {saLoading || subsLoading || assignedLoading ? (
+          {saLoading ? (
             <div className="text-sm text-gray-600">Memuat kegiatan…</div>
+          ) : teamError ? (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+              <span>Daftar kegiatan belum dapat dimuat. Periksa koneksi dan coba lagi.</span>
+              <button type="button" className="rounded-md border border-red-200 bg-white px-3 py-2 font-semibold"
+                onClick={() => {
+                  void reloadTeams().catch(()=>toast.error("Belum dapat menghubungi server."));
+                }}>Coba lagi</button>
+            </div>
           ) : activityCards.length === 0 ? (
             <div className="text-sm text-gray-600">
-              Belum ada kegiatan yang tersedia.
+              {qActivity.trim() ? "Tidak ada kegiatan yang cocok dengan pencarian." : "Belum ada kegiatan yang tersedia."}
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -1092,21 +994,21 @@ export default function SupervisorManagePage() {
                             {currentUP?.subSurveyActivity?.archiveState === "DIHAPUS" ? <p>Gunakan salinan arsip di Drive kantor.</p> :
                               currentUP?.subSurveyActivity?.archiveState === "PENGHAPUSAN" ? <p>Penghapusan arsip belum selesai.</p> :
                               currentUP?.subSurveyActivity?.photosArchived ? <p>Foto diarsipkan di kegiatan.</p> :
-                              (currentUP?.subSurveyActivity?.photoPolicy !== "TIDAK_PERLU" || activeSample.photoSignedUrl) && (
+                              (currentUP?.subSurveyActivity?.photoPolicy !== "TIDAK_PERLU" || photoUrl) && (
                             <div className="text-sm">
                               <div className="text-xs text-gray-500 mb-2">
                                 Foto Petugas {currentUP?.subSurveyActivity?.photoPolicy === "WAJIB" ? "(wajib)" : "(opsional)"}
                               </div>
 
-                              {activeSample.photoSignedUrl ? (
+                              {photoUrl ? (
                                 <img
-                                  src={activeSample.photoSignedUrl as string}
+                                  src={photoUrl as string}
                                   alt="Foto Petugas"
                                   className="w-full max-h-[320px] object-contain rounded-lg border bg-white"
                                 />
                               ) : (
                                 <div className="text-gray-600">
-                                  Foto belum tersedia.
+                                  {activeSample.photoPath?"Pratinjau foto belum tersedia.":"Foto belum tersedia."}
                                 </div>
                               )}
                             </div>
@@ -1123,14 +1025,14 @@ export default function SupervisorManagePage() {
                                   <div className="flex flex-wrap gap-2">
                                     <button
                                       type="button"
-                                      disabled={!canApprove || patching}
+                                      disabled={!online || !canApprove || patching}
                                       className="px-4 py-2 rounded bg-green-600 text-white disabled:opacity-40"
                                       onClick={async () => {
-                                        await setSampleApproval(
+                                        const ok=await setSampleApproval(
                                           activeSample.id,
                                           "Disetujui",
                                         );
-                                        closeSupervisorModal();
+                                        if(ok)closeSupervisorModal();
                                       }}
                                     >
                                       Setuju
@@ -1138,14 +1040,14 @@ export default function SupervisorManagePage() {
 
                                     <button
                                       type="button"
-                                      disabled={!canApprove || patching}
+                                      disabled={!online || !canApprove || patching}
                                       className="px-4 py-2 rounded bg-red-600 text-white disabled:opacity-40"
                                       onClick={async () => {
-                                        await setSampleApproval(
+                                        const ok=await setSampleApproval(
                                           activeSample.id,
                                           "Menunggu",
                                         );
-                                        closeSupervisorModal();
+                                        if(ok)closeSupervisorModal();
                                       }}
                                     >
                                       Tolak
@@ -1153,6 +1055,7 @@ export default function SupervisorManagePage() {
                                   </div>
                                 );
                               })()}
+                              {!online&&<p className="text-amber-800">Hanya baca saat offline. Hubungkan internet untuk menyetujui atau menolak.</p>}
                               {activeSample.cacahStatus !== "Selesai" ? (
                                 <div className="mt-2 text-xs text-gray-500">
                                   Tombol approval aktif setelah status cacah =

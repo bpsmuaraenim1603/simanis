@@ -19,7 +19,7 @@ export const PATCH_USER_SAMPLES = gql`
         geoCapturedAt
         photoPath
         photoCapturedAt
-        photoSignedUrl
+        updatedAt
       }
       lastUpdated
     }

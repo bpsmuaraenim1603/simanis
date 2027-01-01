@@ -638,7 +638,7 @@ function SPJ() {
                           verifyNote: "",
                         });
                       }}
-                      className="px-4 py-2 bg-red-500 text-white rounded hover:bg-red-600"
+                      className="px-4 py-2 bg-red-700 text-white rounded hover:bg-red-800"
                       type="button"
                     >
                       Tutup
@@ -651,7 +651,7 @@ function SPJ() {
                     setIsModalOpen(false);
                     setSelectedSPJ(null);
                   }}
-                  className="px-4 py-2 bg-red-500 text-white rounded hover:bg-red-600 flex justify-center w-full mt-2"
+                  className="px-4 py-2 bg-red-700 text-white rounded hover:bg-red-800 flex justify-center w-full mt-2"
                   type="button"
                 >
                   Tutup
@@ -780,7 +780,7 @@ function SPJ() {
                           <button
                             type="button"
                             onClick={() => onRemoveRow(r.id)}
-                            className="px-3 py-1 bg-red-500 text-white rounded hover:bg-red-600 disabled:hover:bg-red-500 disabled:opacity-50"
+                            className="px-3 py-1 bg-red-700 text-white rounded hover:bg-red-800 disabled:hover:bg-red-500 disabled:opacity-50"
                             disabled={rows.length === 1}
                           >
                             Hapus

@@ -112,7 +112,7 @@ const Verification: FC<Props> = ({ setActiveState }) => {
           <h5 className="text-center pt-4 font-Poppins text-[14px]">
             Sudah punya akun?
             <span
-              className="text-[#2190ff] pl-1 cursor-pointer"
+              className="text-blue-700 pl-1 cursor-pointer"
               onClick={() => setActiveState("Login")}
             >
               Masuk

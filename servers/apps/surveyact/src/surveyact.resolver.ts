@@ -270,6 +270,34 @@ export class SurveyActivityResolver {
     return this.service.updateUserProgress(input, actorId);
   }
 
+  @Query(() => [SubSurveyActivityType])
+  supervisorSurveyActivities(@Context() ctx:any) {
+    return this.service.supervisorActivities(ctx.req.user.id);
+  }
+
+  @Query(() => String, {nullable:true})
+  surveyFieldPhoto(@Args('id') id:string, @Context() ctx:any) {
+    return this.service.fieldPhoto(id,ctx.req.user.id);
+  }
+
+  @Query(() => [UserProgressType])
+  mySurveyAssignments(@Context() ctx:any) {
+    return this.service.getUserProgressSurveyByUserId(ctx.req.user.id, true);
+  }
+
+  @Mutation(() => UserProgressType)
+  async syncSurveySample(
+    @Args('input') input: PatchUserSamplesDTO,
+    @Args('owner') owner:string,
+    @Args('activityId') activityId:string,
+    @Args('expected') expected:string,
+    @Args('review') review:boolean,
+    @Args({ name:'photo', type:()=>GraphQLUpload, nullable:true }) photo:Promise<FileUpload>|undefined,
+    @Context() ctx:any
+  ) {
+    return this.service.patchUserSamples(input,ctx.req.user.id,await photo,{owner,activityId,expected,review});
+  }
+
   @Mutation(() => UserProgressType)
   async patchUserSamples(
     @Args('input') input: PatchUserSamplesDTO,

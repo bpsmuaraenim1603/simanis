@@ -44,7 +44,7 @@ export default function RootLayout({
         <Providers>
         {children}
         </Providers>
-        <Toaster position="top-center" reverseOrder={false}></Toaster>
+        <Toaster position="top-center" reverseOrder={false} toastOptions={{ style: { color: "rgb(var(--ui-ink))", background: "rgb(var(--ui-surface))", border: "1px solid rgb(var(--ui-line))" } }}></Toaster>
       </body>
     </html>
   );

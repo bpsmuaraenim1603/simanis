@@ -11,7 +11,7 @@ export function Providers({children}: { children: React.ReactNode }) {
     <ApolloProvider client={graphqlClient}>
       <SessionProvider>
         <HeroUIProvider>
-          <NextThemesProvider attribute='class'>
+          <NextThemesProvider attribute="class" storageKey="simanis-theme" defaultTheme="system" enableSystem enableColorScheme disableTransitionOnChange>
             {children}
           </NextThemesProvider>
         </HeroUIProvider>

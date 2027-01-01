@@ -1331,7 +1331,7 @@ function MonthlyStaffUsagePanel({
               <button
                 type="button"
                 onClick={() => setShowActivitiesModal(false)}
-                className="shrink-0 px-3 py-1.5 rounded-md bg-red-500 text-white hover:bg-red-600 text-sm font-semibold"
+                className="shrink-0 px-3 py-1.5 rounded-md bg-red-700 text-white hover:bg-red-800 text-sm font-semibold"
               >
                 Tutup
               </button>
@@ -1430,7 +1430,7 @@ function MonthlyStaffUsagePanel({
               <button
                 type="button"
                 onClick={() => setShowUsersModal(false)}
-                className="shrink-0 px-3 py-1.5 rounded-md bg-red-500 text-white hover:bg-red-600 text-sm font-semibold"
+                className="shrink-0 px-3 py-1.5 rounded-md bg-red-700 text-white hover:bg-red-800 text-sm font-semibold"
               >
                 Tutup
               </button>
@@ -1574,7 +1574,7 @@ function MonthlyStaffUsagePanel({
               <button
                 type="button"
                 onClick={closeStaffModal}
-                className="shrink-0 px-3 py-1.5 rounded-md bg-red-500 text-white hover:bg-red-600 text-sm font-semibold"
+                className="shrink-0 px-3 py-1.5 rounded-md bg-red-700 text-white hover:bg-red-800 text-sm font-semibold"
               >
                 Tutup
               </button>
@@ -2535,7 +2535,7 @@ export default function SuperAdminManagePage() {
                     </div>
                     <button
                       onClick={closeHonorModal}
-                      className="px-3 py-1.5 rounded-md bg-red-500 text-white hover:bg-red-600 text-sm"
+                      className="px-3 py-1.5 rounded-md bg-red-700 text-white hover:bg-red-800 text-sm"
                       type="button"
                     >
                       Tutup

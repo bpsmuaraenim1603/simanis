@@ -1,8 +1,8 @@
 import { gql } from "@apollo/client";
 
 export const GET_USER_PROGRESS_BY_USER_ID_LITE = gql`
-  query UserProgressSurveyByUserId($userId: String!) {
-    userProgressSurveyByUserId(userId: $userId) {
+  query MySurveyAssignments {
+    userProgressSurveyByUserId: mySurveyAssignments {
       id
       userId
       subSurveyActivityId
@@ -14,18 +14,10 @@ export const GET_USER_PROGRESS_BY_USER_ID_LITE = gql`
       docsBill
       lastUpdated
       superVisorId
-      superVisor {
-        id
-        name
-      }
-      user {
-        id
-        name
-        limit_bill
-      }
       subSurveyActivity {
         id
         name
+        status photoPolicy photosArchived archiveState
         activityType
         startDate
         endDate

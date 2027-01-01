@@ -64,7 +64,7 @@ export const GET_USER_PROGRESS_BY_ID = gql`
         geoCapturedAt
         photoPath
         photoCapturedAt
-        photoSignedUrl
+        updatedAt
       }
     }
   }

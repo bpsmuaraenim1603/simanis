@@ -89,7 +89,7 @@ const Login = ({ setActiveState }: { setActiveState: (e: string) => void }) => {
           className={`${styles.input} shadow-sm`}
         />
         {errors.email && (
-          <span className="text-red-500 block mt-1">
+          <span className="text-red-700 block mt-1">
             {`${errors.email.message}`}
           </span>
         )}
@@ -104,7 +104,7 @@ const Login = ({ setActiveState }: { setActiveState: (e: string) => void }) => {
             className={`${styles.input} shadow-sm`}
           />
           {errors.password && (
-            <span className="text-red-500 block mt-1">
+            <span className="text-red-700 block mt-1">
               {`${errors.password.message}`}
             </span>
           )}
@@ -123,14 +123,14 @@ const Login = ({ setActiveState }: { setActiveState: (e: string) => void }) => {
           )}
         </div>
         <div className="w-full mt-5">
-          <a
+          <button type="button"
             onClick={() => setActiveState("ForgotPassword")}
             className={
-              "text-[16px] font-Poppins text-xs text-[#2190ff] block text-right cursor-pointer"
+              "text-[16px] font-Poppins text-xs text-blue-700 block w-full text-right cursor-pointer"
             }
           >
-            Lupa Paswword?
-          </a>
+            Lupa kata sandi?
+          </button>
           <input
             type="submit"
             value="Login"
@@ -151,7 +151,7 @@ const Login = ({ setActiveState }: { setActiveState: (e: string) => void }) => {
         <h5 className="text-center pt-2 font-Poppins text-[14px] ">
           Belum punya akun?
           <span
-            className="text-[#2190ff] pl-1 cursor-pointer"
+            className="text-blue-700 pl-1 cursor-pointer"
             onClick={() => setActiveState("Signup")}
           >
             Daftar
