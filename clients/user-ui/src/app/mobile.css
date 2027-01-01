@@ -1,0 +1,331 @@
+.phone-only {
+  display: none;
+}
+@media (max-width: 767px) {
+  .phone-only {
+    display: block;
+  }
+  .phone-hide {
+    display: none;
+  }
+  .phone-initials {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: white;
+    color: #923405;
+    font-weight: 700;
+    font-size: 13px;
+  }
+  body:has(.field-edit, .field-review, [aria-label="Tutup sidebar"].fixed)
+    .phone-initials {
+    display: grid;
+  }
+  .field-page input[type="password"] {
+    width: 100%;
+  }
+  .field-page button,
+  .field-dock a,
+  .field-dock button {
+    touch-action: manipulation;
+  }
+  .field-page button:focus-visible,
+  .field-dock :focus-visible {
+    outline: 2px solid rgb(var(--ui-info));
+  }
+  .field-page :is(button, input),
+  #simanis-field-shell :is(button, input) {
+    scroll-margin-block: 74px;
+  }
+  .field-edit input {
+    scroll-margin-block: 16px;
+  }
+  .field-page .sample-grid td:last-child button {
+    line-height: 1.35;
+  }
+  .field-page .sample-grid td:last-child button + button {
+    padding-inline: 6px;
+  }
+  .desk-status > a {
+    padding-block: 6px;
+  }
+
+  .field-dock,
+  .field-signal,
+  .install-help,
+  .desk-status,
+  .sample-grid,
+  .phone-actions {
+    color: rgb(var(--ui-ink));
+    background: rgb(var(--ui-surface));
+    border-color: rgb(var(--ui-line));
+  }
+  .field-dock {
+    display: flex;
+    position: fixed;
+    bottom: 0;
+    inset-inline: 0;
+    z-index: 25;
+    border-top: 1px solid rgb(var(--ui-line));
+    padding: 4px 4px calc(4px + env(safe-area-inset-bottom));
+    box-shadow: 0 -4px 18px #0001;
+  }
+  .field-dock :is(a, button) {
+    position: relative;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-height: 54px;
+    font-size: 11px;
+    font-weight: 600;
+    border-radius: 12px;
+    color: rgb(var(--ui-muted));
+  }
+  .field-dock [aria-current],
+  .field-dock :is(button, a):active {
+    background: rgb(var(--ui-infoBg));
+    color: rgb(var(--ui-info));
+  }
+  .field-dock b {
+    position: absolute;
+    left: 55%;
+    top: 0;
+    background: #b91c1c;
+    color: white;
+    border-radius: 12px;
+    padding: 0 5px;
+  }
+  .field-signal {
+    position: fixed;
+    top: 14px;
+    left: 60px;
+    z-index: 41;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    padding: 5px 9px;
+    font-weight: 600;
+    border-radius: 18px;
+  }
+  .install-help {
+    padding: 20px;
+    width: min(90vw, 380px);
+    margin: auto;
+    border-radius: 18px;
+    line-height: 1.6;
+    font-size: 14px;
+  }
+  .install-help > * + * {
+    margin-top: 14px;
+  }
+  .install-help::backdrop {
+    background: #02061799;
+  }
+  .install-help button,
+  .field-page button,
+  #simanis-field-shell button,
+  .field-edit button,
+  .field-review button {
+    min-height: 44px;
+  }
+  body:has(.field-dock) main {
+    padding-bottom: calc(90px + env(safe-area-inset-bottom));
+  }
+  body:has(.field-edit, .field-review, [aria-label="Tutup sidebar"].fixed)
+    .phone-only {
+    display: none;
+  }
+  body:has(.field-review) main {
+    z-index: 45;
+  }
+  .field-page,
+  #simanis-field-shell,
+  .field-edit,
+  .field-review {
+    overflow-wrap: anywhere;
+  }
+  :is(.field-page, #simanis-field-shell, .field-edit, .field-review)
+    :is(input:not([type="checkbox"], [type="file"]), select, textarea) {
+    font-size: 16px;
+    max-width: 100%;
+    min-height: 44px;
+    min-width: 0;
+  }
+  :is(.field-page, #simanis-field-shell, .field-edit, .field-review)
+    input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+    flex: none;
+  }
+  :is(.field-page, #simanis-field-shell, .field-edit, .field-review) .flex > * {
+    min-width: 0;
+  }
+  .field-page {
+    padding: 12px;
+  }
+  .field-page > div,
+  .field-page form > div {
+    max-width: 100%;
+  }
+  .field-page .sample-wrap {
+    border: 0;
+    background: transparent;
+    overflow: visible;
+  }
+  .sample-grid,
+  .sample-grid tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    background: none;
+  }
+  .sample-grid thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .sample-grid tbody tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 10px;
+    align-items: center;
+    padding: 14px;
+    background: rgb(var(--ui-surface));
+    border: 1px solid rgb(var(--ui-line));
+    border-radius: 14px;
+    margin-block: 10px;
+    text-align: left;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 164px;
+  }
+  .sample-grid tbody td {
+    padding: 0;
+    min-width: 0;
+  }
+  .sample-grid td:first-child:not([colspan]) {
+    color: rgb(var(--ui-info));
+    background: rgb(var(--ui-infoBg));
+    padding: 5px 8px;
+    font-weight: 700;
+    font-size: 12px;
+    border-radius: 8px;
+  }
+  .sample-grid td:first-child:not([colspan])::before {
+    content: "NUS ";
+  }
+  .sample-grid td:nth-child(2) {
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .sample-grid td:nth-child(3),
+  .sample-grid td:nth-child(4) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 5px;
+    grid-column: 1/-1;
+    font-size: 13px;
+  }
+  .sample-grid td:nth-child(3)::before {
+    content: "Pencacahan";
+  }
+  .sample-grid td:nth-child(4)::before {
+    content: "Persetujuan";
+  }
+  .sample-grid td:last-child {
+    grid-column: 1/-1;
+  }
+  .sample-grid button {
+    font-size: 13px;
+    flex: 1;
+  }
+  .sample-grid button + button {
+    flex: 0 0 72px;
+  }
+  .field-edit,
+  .field-review {
+    z-index: 60;
+  }
+  .field-edit .fixed.inset-0,
+  .field-review {
+    padding: 0;
+    height: 100dvh;
+  }
+  .field-panel {
+    height: 100dvh;
+    max-height: none;
+    max-width: none;
+    border-radius: 0;
+  }
+  .field-edit .field-panel > div:first-child {
+    flex: 1;
+    padding: 0 12px 8px;
+  }
+  .field-edit .field-panel > div:first-child > div {
+    padding-inline: 4px;
+  }
+  .field-edit .field-panel > label {
+    padding: 8px 16px;
+    font-size: 13px;
+  }
+  .field-edit .field-panel > div:last-child,
+  .phone-actions {
+    padding: 10px 14px calc(12px + env(safe-area-inset-bottom));
+    border-top: 1px solid rgb(var(--ui-line));
+  }
+  .field-edit .field-panel > div:last-child button:last-child,
+  .phone-actions button {
+    flex: 1;
+    font-weight: 600;
+  }
+  .field-review iframe {
+    height: min(31dvh, 250px);
+  }
+  .phone-actions {
+    position: sticky;
+    bottom: 0;
+    margin-inline: -16px;
+    z-index: 1;
+  }
+  .desk-status {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    padding: 10px 12px;
+    margin-inline: -12px;
+    border-bottom: 1px solid rgb(var(--ui-line));
+  }
+  #simanis-field-shell main {
+    padding: 0 12px calc(30px + env(safe-area-inset-bottom));
+  }
+  #simanis-field-shell .desk-submit {
+    position: sticky;
+    bottom: env(safe-area-inset-bottom);
+    width: 100%;
+    box-shadow: 0 0 0 6px rgb(var(--ui-surface));
+  }
+  #simanis-field-shell input[type="file"] {
+    width: 100%;
+    font-size: 13px;
+    padding-block: 6px;
+  }
+  #simanis-field-shell input[type="file"]::file-selector-button {
+    border: 1px solid rgb(var(--ui-line));
+    background: rgb(var(--ui-raised));
+    padding: 10px;
+    color: inherit;
+    border-radius: 8px;
+  }
+}

@@ -507,7 +507,7 @@ export default function SupervisorManagePage() {
   const disabled = saLoading || upLoading;
 
   return (
-    <div className="max-w-screen-xl mx-auto px-3 sm:px-6 md:px-8 py-6 space-y-4 font-Poppins">
+    <div className="field-page max-w-screen-xl mx-auto px-3 sm:px-6 md:px-8 py-6 space-y-4 font-Poppins">
       <div className="bg-orange-50 rounded-lg p-3 md:p-4 shadow flex items-center justify-between">
         <h1 className="text-base md:text-lg font-bold">Panel Pengawas</h1>
         {disabled && (
@@ -811,8 +811,8 @@ export default function SupervisorManagePage() {
 
           {/* Tabel sampel */}
           <div>
-            <div className="w-full rounded-lg border border-gray-200 overflow-x-auto bg-white">
-              <table className="min-w-[900px] w-full text-sm">
+            <div className="sample-wrap w-full rounded-lg border border-gray-200 overflow-x-auto bg-white">
+              <table className="sample-grid min-w-[900px] w-full text-sm">
                 <thead className="bg-gray-50">
                   <tr className="text-left">
                     <th className="p-2 sm:p-3">NUS</th>
@@ -902,12 +902,12 @@ export default function SupervisorManagePage() {
               </table>
               {detailModal && activeSample && (
                 <div
-                  className="fixed inset-0 z-50 bg-black/50 sm:p-4 pt-[56px] sm:pt-0"
+                  className="field-review fixed inset-0 z-50 bg-black/50 sm:p-4 pt-[56px] sm:pt-0"
                   onClick={() => setDetailModal(null)}
                 >
                   <div className="h-full w-full flex sm:items-center sm:justify-center">
                     <div
-                      className="w-full max-w-5xl bg-white shadow-xl overflow-hidden flex flex-col h-[calc(100dvh-56px)] sm:h-auto sm:max-h-[90vh] sm:rounded-2xl"
+                      className="field-panel w-full max-w-5xl bg-white shadow-xl overflow-hidden flex flex-col h-[calc(100dvh-56px)] sm:h-auto sm:max-h-[90vh] sm:rounded-2xl"
                       onClick={(e) => e.stopPropagation()}
                     >
                       {/* Header */}
@@ -955,7 +955,7 @@ export default function SupervisorManagePage() {
                         <div className="grid grid-cols-1 lg:grid-cols-2 gap-0">
                           {/* Map */}
                           <div className="bg-gray-50">
-                            {Number.isFinite(Number(activeSample.geoLat)) &&
+                            {activeSample.geoLat!=null && activeSample.geoLng!=null && Number.isFinite(Number(activeSample.geoLat)) &&
                             Number.isFinite(Number(activeSample.geoLng)) ? (
                               <iframe
                                 className="w-full h-[45vh] lg:h-[70vh]"
@@ -1015,7 +1015,7 @@ export default function SupervisorManagePage() {
 
                             )}
                             {/* Tombol aksi approval dipindah ke sini */}
-                            <div className="pt-2 border-t">
+                            <div className="phone-actions pt-2 border-t">
                               {(() => {
                                 const canApprove =
                                   activeSample.cacahStatus === "Selesai" &&

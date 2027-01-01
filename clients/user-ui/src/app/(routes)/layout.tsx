@@ -1,6 +1,7 @@
 "use client";
 
 import { ReactNode, useEffect, useMemo, useState } from "react";
+import {MobileField} from "@/src/components/MobileField";
 import Header from "@/src/components/Layout/Header";
 import useUser from "@/src/hooks/useUser";
 import { useRouter } from "next/navigation";
@@ -9,7 +10,7 @@ import "leaflet/dist/leaflet.css";
 
 type SidebarEventDetail =
   | boolean
-  | { minimized?: boolean; drawerOpen?: boolean };
+  | { minimized?: boolean; drawerOpen?: boolean; resize?:boolean };
 
 export default function RouteLayout({ children }: { children: ReactNode }) {
   const [isMinimized, setIsMinimized] = useState(false);
@@ -19,15 +20,24 @@ export default function RouteLayout({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const mql = window.matchMedia("(min-width: 1024px)");
-    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    const onChange = (e: MediaQueryListEvent) => {
+      setIsDesktop(e.matches);
+      const minimized = !e.matches || sessionStorage.getItem("isMinimized")==="true";
+      window.dispatchEvent(new CustomEvent("sidebar-toggle",{detail:{minimized,resize:true}}));
+    };
     setIsDesktop(mql.matches);
     mql.addEventListener?.("change", onChange);
     return () => mql.removeEventListener?.("change", onChange);
   }, []);
 
   useEffect(() => {
-    const saved = sessionStorage.getItem("isMinimized");
-    if (saved != null) setIsMinimized(saved === "true");
+    if (window.matchMedia("(max-width: 767px)").matches) {
+      window.dispatchEvent(new CustomEvent("sidebar-toggle", {detail:{minimized:true}}));
+      setIsMinimized(true);
+    } else {
+      const saved = sessionStorage.getItem("isMinimized");
+      if (saved != null) setIsMinimized(saved === "true");
+    }
 
     const defer = (fn: () => void) => {
       if (typeof queueMicrotask === "function") queueMicrotask(fn);
@@ -41,12 +51,12 @@ export default function RouteLayout({ children }: { children: ReactNode }) {
         if (typeof detail.minimized === "boolean") {
           const next = detail.minimized;
           defer(() => setIsMinimized(next));
-          sessionStorage.setItem("isMinimized", String(next));
+          if (!detail.resize) sessionStorage.setItem("isMinimized", String(next));
         }
         if (typeof detail.drawerOpen === "boolean") {
           const next = !detail.drawerOpen;
           defer(() => setIsMinimized(next));
-          sessionStorage.setItem("isMinimized", String(next));
+          if (!detail.resize) sessionStorage.setItem("isMinimized", String(next));
         }
       } else if (typeof detail === "boolean") {
         const next = detail;
@@ -87,6 +97,7 @@ export default function RouteLayout({ children }: { children: ReactNode }) {
   return (
     <>
       <Header />
+      <MobileField user={user}/>
 
       {/* Backdrop tunggal (tap 1x untuk tutup) */}
       {overlayOpen && (

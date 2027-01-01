@@ -7,6 +7,7 @@ import { AlignJustify, X } from "lucide-react";
 export const SideBar = () => {
   const [isMinimized, setIsMinimized] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
+    if(window.matchMedia("(max-width: 767px)").matches)return true;
     return sessionStorage.getItem("isMinimized") === "true";
   });
   const [isDesktop, setIsDesktop] = useState(false);

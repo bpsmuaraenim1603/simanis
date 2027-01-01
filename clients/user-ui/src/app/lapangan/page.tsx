@@ -51,6 +51,7 @@ const itemOf = (job: Job) =>
 export default function FieldDesk() {
   const online = useOnline(),
     client = useApolloClient();
+  const [checking,setChecking]=useState(true);
   const [accounts, setAccounts] = useState<string[]>([]),
     [account, setAccount] = useState(""),
     [pin, setPin] = useState("");
@@ -82,7 +83,7 @@ export default function FieldDesk() {
         setAccounts(a);
         setAccount(a[0] ?? "");
       })
-      .catch(() => report("Peramban tidak mengizinkan penyimpanan lokal."));
+      .catch(() => report("Peramban tidak mengizinkan penyimpanan lokal.")).finally(()=>setChecking(false));
     const leave = () => {
       session.current = undefined;
       clearTimeout(timer.current);
@@ -351,10 +352,11 @@ export default function FieldDesk() {
         <ThemePicker />
       </header>
       <main className="mx-auto max-w-2xl p-4 text-sm space-y-4">
-        <div className="flex justify-between gap-2">
+        <div className="desk-status flex justify-between gap-2">
           <strong>
             {online ? "Jaringan terdeteksi" : "Offline · data perangkat"}
           </strong>
+          {vault&&<a className="phone-only underline" href="#field-queue">{queue.length} antrean</a>}
           {online && (
             <a href="/" className="text-blue-700 underline">
               Kembali ke SIMANIS
@@ -370,7 +372,7 @@ export default function FieldDesk() {
             }}
           >
             <h2 className="font-semibold text-lg">Buka penugasan tersimpan</h2>
-            {!accounts.length ? (
+            {checking?<p>Memeriksa blok di perangkat…</p>:!accounts.length ? (
               <p>
                 Belum ada blok di perangkat ini. Saat online, pilih Siapkan blok
                 offline di detail Petugas atau Pengawas.
@@ -408,7 +410,7 @@ export default function FieldDesk() {
           </form>
         ) : (
           <>
-            <section className={card}>
+            <section id="field-queue" style={{scrollMarginTop:70}} className={card}>
               <div className="flex flex-wrap items-center gap-2">
                 <strong className="mr-auto">
                   {queue.length} dalam antrean
@@ -727,7 +729,7 @@ export default function FieldDesk() {
                       <input type="checkbox" name="confirm" /> Koordinat sudah
                       benar
                     </label>
-                    <button className={action} disabled={busy}>
+                    <button className={action+" desk-submit"} disabled={busy}>
                       {busy ? "Menyimpan…" : "Simpan ke antrean"}
                     </button>
                   </form>

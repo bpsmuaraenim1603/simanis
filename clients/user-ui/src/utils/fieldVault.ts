@@ -177,6 +177,12 @@ export async function storeBlock(v: Vault, block: Block) {
   const row = await seal(v, "block", block.role + ":" + block.id, block);
   await run("readwrite", (s) => s.put(row));
 }
+export function pendingCount(owner:string){
+ return run<number>("readonly",(s,end)=>{
+ const count=s.index("items").count([owner,"job"]);
+ count.onsuccess=()=>end(count.result);
+ });
+}
 export async function jobs(v: Vault): Promise<Job[]> {
   const items: Job[] = await Promise.all(
     (await rows(v.owner, "job")).map((r) => open(v, r)),

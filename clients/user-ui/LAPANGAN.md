@@ -27,3 +27,14 @@
 - Pastikan domain HTTPS yang sama menyajikan `/field-sw.js` sebagai JavaScript dari folder public, `/lapangan` sebagai HTML publik tanpa data pribadi, dan berkas `/_next/static/`. Jangan arahkan dua URL pertama ke login. Hindari cache jangka panjang untuk skrip service worker dan HTML. Untuk Next standalone sertakan public dan .next/static dalam paket deploy.
 - Pastikan variabel NEXT_PUBLIC_USER_SERVER_URI dan NEXT_PUBLIC_SURVEYACT_SERVER_URI pada saat build menunjuk ke API HTTPS yang dapat diakses dari perangkat lapangan.
 - Setelah rilis baru, sinkronkan antrean lama dahulu lalu siapkan ulang blok. Lakukan uji perangkat dan beban bertahap di lingkungan uji sebelum penggunaan massal.
+
+## Pemasangan di HP
+
+Gunakan alamat HTTPS SIMANIS. Pada layar di bawah 768 piksel, pengguna yang berhak membuka panel Petugas atau Pengawas memiliki navigasi bawah. Pilih **Pasang** untuk membuka permintaan pemasangan jika didukung, atau membaca petunjuk.
+
+- Android dengan Chrome — buka menu lalu pilih Pasang aplikasi atau Tambahkan ke layar utama.
+- iPhone dengan Safari — buka Bagikan, lalu Tambahkan ke Layar Utama.
+- Buka SIMANIS dari ikon baru dan login saat online. Siapkan blok di dalam aplikasi yang terpasang, karena penyimpanan browser bisa terpisah. Jangan menghapus aplikasi selagi masih memiliki antrean.
+- Indikator jaringan mengikuti status koneksi perangkat. Selalu periksa jumlah antrean dan status terkirim sebelum menutup aplikasi, terutama jika sinyal lemah.
+
+Untuk deployment, pastikan file public/manifest.webmanifest serta simanis-180.png, simanis-192.png dan simanis-512.png ikut terpasang. Pertahankan nama domain dan cakupan aplikasi di root agar penyimpanan perangkat tetap dapat digunakan.

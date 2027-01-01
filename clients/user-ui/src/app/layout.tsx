@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono, Poppins } from "next/font/google";
 import "./globals.css";
+import "./mobile.css";
+import {MobileSetup} from "@/src/components/MobileField";
 import { Providers } from "./providers/HeroUIProvider";
 import { Toaster } from "react-hot-toast";
 
@@ -23,7 +25,10 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "SIMANIS",
   description: "Siap Membantu & Melayani",
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {capable:true,title:"SIMANIS",statusBarStyle:"default"},
   icons: {
+    apple: "/simanis-180.png",
     icon: "/favico.ico",
   }
 };
@@ -36,11 +41,12 @@ export default function RootLayout({
   return (
     <html lang="id" suppressHydrationWarning>
       <head>
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
       </head>
       <body
         className={`${poppins.variable} ${geistSans.variable} ${geistMono.variable} antialiased`}
       >
+        <MobileSetup/>
         <Providers>
         {children}
         </Providers>

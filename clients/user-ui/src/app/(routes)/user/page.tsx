@@ -736,7 +736,7 @@ export default function UserPage() {
   const activeSample = activeSampleId ? getSampleById(activeSampleId) : null;
 
   return (
-    <div className="max-w-screen-xl mx-auto px-3 sm:px-6 md:px-8 py-4 space-y-4 font-Poppins">
+    <div className="field-page max-w-screen-xl mx-auto px-3 sm:px-6 md:px-8 py-4 space-y-4 font-Poppins">
       <div className="bg-orange-50 rounded-lg p-3 md:p-4 font-bold text-lg md:text-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 shadow-md">
         <span>Panel Petugas</span>
       </div>
@@ -970,8 +970,8 @@ export default function UserPage() {
                         photoMode === "TIDAK_PERLU" ? "Foto tidak diperlukan" : "Foto opsional"}
                     </span>
                   </div>
-                  <div className="bg-white rounded-md border overflow-x-auto">
-                    <table className="min-w-full text-sm">
+                  <div className="sample-wrap bg-white rounded-md border overflow-x-auto">
+                    <table className="sample-grid min-w-full text-sm">
                       <thead className="bg-gray-50 text-gray-700">
                         <tr>
                           <th className="text-left px-3 py-2">NUS</th>
@@ -1072,7 +1072,7 @@ export default function UserPage() {
 
       {/* ===== Modal Mulai/Lihat Pencacahan ===== */}
       <Transition.Root show={showCacahModal} as={Fragment}>
-        <Dialog as="div" className="relative z-30" onClose={closeCacahModal}>
+        <Dialog as="div" className="field-edit relative z-30" onClose={closeCacahModal}>
           <Transition.Child
             as={Fragment}
             enter="ease-out duration-300"
@@ -1096,7 +1096,7 @@ export default function UserPage() {
                 leaveFrom="opacity-100 translate-y-0 sm:scale-100"
                 leaveTo="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
               >
-                <Dialog.Panel className="w-full bg-white shadow-xl overflow-hidden flex flex-col h-[calc(100dvh-56px)] sm:h-auto sm:max-h-[90vh] sm:rounded-2xl sm:max-w-lg">
+                <Dialog.Panel className="field-panel w-full bg-white shadow-xl overflow-hidden flex flex-col h-[calc(100dvh-56px)] sm:h-auto sm:max-h-[90vh] sm:rounded-2xl sm:max-w-lg">
                   <div className="bg-white px-4 pb-5 pt-5 sm:pt-2 sm:px-6 sm:pb-0 rounded-lg flex flex-col min-h-0">
                     <div className="shrink-0 px-4 py-3 border-b flex items-center justify-between">
                       <Dialog.Title className="text-base font-semibold text-gray-900">

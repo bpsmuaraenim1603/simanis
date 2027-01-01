@@ -1,0 +1,37 @@
+{
+  "name": "SIMANIS · Siap Membantu & Melayani",
+  "short_name": "SIMANIS",
+  "lang": "id",
+  "id": "/",
+  "scope": "/",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#b9440c",
+  "icons": [
+    {
+      "src": "/simanis-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/simanis-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/simanis-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Ruang lapangan",
+      "url": "/lapangan"
+    }
+  ]
+}

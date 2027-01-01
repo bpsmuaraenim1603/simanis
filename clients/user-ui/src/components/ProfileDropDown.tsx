@@ -82,10 +82,11 @@ const ProfileDropDown = () => {
             title="Profil"
             className="inline-flex items-center justify-center rounded-full focus:outline-none focus:ring-2 focus:ring-white/70"
           >
+            {!user?.image && <span className="phone-only phone-initials">{avatarInitials}</span>}
             <img
               src={user?.image ?? "/avatar.png"}
               alt="avatar"
-              className="h-8 w-8 rounded-full object-cover"
+              className={(user?.image?"":"phone-hide " )+"h-8 w-8 rounded-full object-cover"}
             />
           </button>
         </DropdownTrigger>
