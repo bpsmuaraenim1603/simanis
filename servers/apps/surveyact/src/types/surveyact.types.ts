@@ -757,8 +757,8 @@ export class MonthlyStaffDocPreviewRowType {
   includedBAST?: boolean | null;
 }
 
-@ObjectType()
-export class MonthlyExcelAttachment {
+@ObjectType("MonthlyExcelAttachment")
+export class MonthlyDocFile {
   @Field()
   filename!: string;
 
@@ -768,11 +768,17 @@ export class MonthlyExcelAttachment {
 
 @ObjectType()
 export class MonthlyStaffDocsOutputType {
-  @Field(() => MonthlyExcelAttachment, { nullable: true })
-  spkExcel?: MonthlyExcelAttachment;
+  @Field(() => MonthlyDocFile, { nullable: true })
+  spkWord?: MonthlyDocFile;
 
-  @Field(() => MonthlyExcelAttachment, { nullable: true })
-  bastExcel?: MonthlyExcelAttachment;
+  @Field(() => MonthlyDocFile, { nullable: true })
+  bastWord?: MonthlyDocFile;
+
+  @Field(() => MonthlyDocFile, { nullable: true })
+  spkExcel?: MonthlyDocFile;
+
+  @Field(() => MonthlyDocFile, { nullable: true })
+  bastExcel?: MonthlyDocFile;
 
   @Field()
   spkUrl!: string;

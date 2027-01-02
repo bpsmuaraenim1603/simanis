@@ -33,3 +33,12 @@ test('semua kategori tidak membatasi hasil', async () => {
   await service.getUsersPage({ page: 1, pageSize: 25, primaryRole: null });
   expect(user.count).toHaveBeenCalledWith({ where: {} });
 });
+
+test('pencarian huruf a bukan filter enum Role', async () => {
+  const { service, user } = setup();
+  await service.getUsersPage({page:1, pageSize:25, search:'a'});
+  const where = user.count.mock.calls[0][0].where;
+  expect(where.OR).toContainEqual({name:{contains:'a',mode:'insensitive'}});
+  expect(where.OR.some((item:any) => item.roles || item.primaryRole)).toBe(false);
+  expect(user.findMany.mock.calls[0][0].where).toEqual(where);
+});

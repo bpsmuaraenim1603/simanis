@@ -7,16 +7,9 @@ jest.mock('@supabase/supabase-js', () => ({ createClient: () => ({}) }));
 function setup() {
   const db: any = {
     user: { findUnique: async () => ({ name: 'Budi & Dedi' }) },
-    tempDoc: { createMany: jest.fn() },
   };
   const service = new SurveyActivityService(db, {} as any, {} as any);
   const mock = service as any;
-  mock.uploadMonthlyStaffDoc = async (_: Buffer, filename: string) => ({
-    signedUrl: filename,
-    expiresAt: new Date(),
-    bucket: 'test',
-    objectPath: filename,
-  });
   mock.upsertMonthlyAdminDocRecap = jest.fn();
   mock.documentNumbers = async (year: number) => (_: string, m: number) => ({
     nomorSPK: 'B-012/SPK/' + m + '/' + year,
@@ -121,9 +114,37 @@ test.each(['SPK', 'BAST'])(
     const zip = await JSZip.loadAsync(res.send.mock.calls[0][0]);
     expect(Object.keys(zip.files).sort()).toEqual(
       [
-        result.spkUrl || result.bastUrl,
+        (result.spkWord || result.bastWord)!.filename,
         (result.spkExcel || result.bastExcel)!.filename,
       ].sort(),
     );
   },
 );
+
+test('SPK Januari tidak mengambil tanggal Desember dari BAST dan rekap hanya memuat pilihan', async () => {
+  const { service, input } = setup();
+  const result = await service.generateMonthlyStaffDocs(input);
+  const xml = async (file: { base64: string }) => {
+    const zip = await JSZip.loadAsync(Buffer.from(file.base64, 'base64'));
+    return (await zip.file('word/document.xml')!.async('string')).replace(/<[^>]*>/g, '');
+  };
+  const spk = await xml(result.spkWord!);
+  const bast = await xml(result.bastWord!);
+  expect(spk).not.toContain('Desember 2027');
+  expect(spk).toContain('1 Januari 2028');
+  expect(spk).toContain('11 Januari 2028');
+  expect(spk).toContain(result.nomorSPK);
+  expect(bast).toContain('B-012/SPK/12/2027');
+  expect(bast).toContain('B-012/SPK/1/2028');
+  expect(bast).toContain(result.nomorBAST);
+  expect((service as any).upsertMonthlyAdminDocRecap).toHaveBeenCalledWith(expect.objectContaining({
+    nomorSPK: result.nomorSPK, nomorBAST: result.nomorBAST,
+    rows: ['s0','s1','s2'].map(subSurveyActivityId => ({subSurveyActivityId})),
+  }));
+  expect(result.spkUrl).toMatch(/^data:application.*;base64,/);
+});
+test('gagal menyimpan rekap tidak mengembalikan hasil sukses', async () => {
+  const {service,input}=setup();
+  (service as any).upsertMonthlyAdminDocRecap.mockRejectedValueOnce(new Error('rekap gagal'));
+  await expect(service.generateMonthlyStaffDocs(input)).rejects.toThrow('rekap gagal');
+});

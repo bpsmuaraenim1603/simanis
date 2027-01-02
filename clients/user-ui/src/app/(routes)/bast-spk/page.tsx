@@ -1,5 +1,6 @@
 "use client";
 
+import { type DocumentFile, documentZip, downloadFile, saveFile } from "./download";
 import React, { useEffect, useMemo, useState } from "react";
 import { useLazyQuery, useMutation, useQuery } from "@apollo/client";
 import toast from "react-hot-toast";
@@ -68,22 +69,6 @@ function monthName(id: number) {
   return names[id - 1] ?? String(id);
 }
 
-type ExcelAttachment = { filename: string; base64: string };
-
-function downloadExcel(file: ExcelAttachment) {
-  const bytes = Uint8Array.from(atob(file.base64), (ch) => ch.charCodeAt(0));
-  const blob = new Blob([bytes], {
-    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  });
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = file.filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
-}
-
 export default function BastSpkPage() {
   const { user } = useUser();
   const canAccess = hasAnyRole(user, ["Superadmin", "Admin", "Keuangan"]);
@@ -120,11 +105,24 @@ export default function BastSpkPage() {
   const [ppkNip, setPpkNip] = useState<string>("");
   const [nomorSPK, setNomorSPK] = useState<string>("");
   const [nomorBAST, setNomorBAST] = useState<string>("");
-  const [spkExcel, setSpkExcel] = useState<ExcelAttachment | null>(null);
-  const [bastExcel, setBastExcel] = useState<ExcelAttachment | null>(null);
-  const [spkUrl, setSpkUrl] = useState<string | null>(null);
-  const [bastUrl, setBastUrl] = useState<string | null>(null);
-  const [expiresAtInfo, setExpiresAtInfo] = useState<string>("");
+  const [spkExcel, setSpkExcel] = useState<DocumentFile | null>(null);
+  const [bastExcel, setBastExcel] = useState<DocumentFile | null>(null);
+  const [spkWord, setSpkWord] = useState<DocumentFile | null>(null);
+  const [bastWord, setBastWord] = useState<DocumentFile | null>(null);
+  const [zipping, setZipping] = useState(false);
+  const files = [spkWord, spkExcel, bastWord, bastExcel].filter((f): f is DocumentFile => !!f);
+  async function downloadAll() {
+    if (!files.length || zipping) return;
+    setZipping(true);
+    try {
+      const name = files[0].filename.replace(/^(SPK|BAST)-/, "").replace(/\.docx$/, "");
+      saveFile(await documentZip(files), "Dokumen-" + name + ".zip");
+    } catch {
+      toast.error("ZIP gagal dibuat. Unduh dokumen satu per satu.");
+    } finally {
+      setZipping(false);
+    }
+  }
   const [ppkUserId, setPpkUserId] = useState<string>("");
 
   const [rows, setRows] = useState<EditableRow[]>([]);
@@ -166,21 +164,15 @@ export default function BastSpkPage() {
       fetchPolicy: "no-cache",
       onCompleted: (res) => {
         const out = res?.generateMonthlyStaffDocs;
-        if (!out?.spkUrl && !out?.bastUrl) {
-          return toast.error("URL dokumen tidak ditemukan.");
+        if (!out?.spkWord && !out?.bastWord) {
+          return toast.error("Berkas dokumen tidak tersedia.");
         }
         setNomorSPK(out?.nomorSPK ?? "");
         setNomorBAST(out?.nomorBAST ?? "");
-        if (out?.expiresAt) {
-          const dt = new Date(out.expiresAt);
-          setExpiresAtInfo(dt.toLocaleString());
-        } else {
-          setExpiresAtInfo("");
-        }
         setSpkExcel(out.spkExcel ?? null);
         setBastExcel(out.bastExcel ?? null);
-        setSpkUrl(out?.spkUrl ?? null);
-        setBastUrl(out?.bastUrl ?? null);
+        setSpkWord(out?.spkWord ?? null);
+        setBastWord(out?.bastWord ?? null);
         toast.success("Dokumen berhasil dibuat.");
       },
       onError: (e) => toast.error(e.message),
@@ -266,11 +258,10 @@ export default function BastSpkPage() {
   }, [selectedUserId, month, year]);
 
   useEffect(() => {
-    setSpkUrl(null);
-    setBastUrl(null);
+    setSpkWord(null);
+    setBastWord(null);
     setSpkExcel(null);
     setBastExcel(null);
-    setExpiresAtInfo("");
   }, [selectedUserId, month, year, rows, spkDocDate, bastDocDate,
       ppkUserId, ppkName, ppkNip, petugasJobName, petugasVillageName]);
 
@@ -314,18 +305,13 @@ export default function BastSpkPage() {
   }
 
   return (
-    <fieldset disabled={genLoading} className="min-w-0 p-6 space-y-6">
+    <fieldset disabled={genLoading || zipping} className="min-w-0 p-6 space-y-6">
       <div className="page-title p-4">
         <h1 className="text-2xl font-bold">BAST & SPK</h1>
         <p className="text-gray-600 mt-1">
           Preview kegiatan bulanan petugas. SPK dan BAST dapat berisi kegiatan
           yang berbeda sesuai bulan penyerahan masing-masing.
         </p>
-        {expiresAtInfo ? (
-          <p className="text-xs text-gray-500 mt-1">
-            Tautan Word berlaku hingga {expiresAtInfo}
-          </p>
-        ) : null}
       </div>
 
       {/* FILTER */}
@@ -675,11 +661,10 @@ export default function BastSpkPage() {
                 }));
 
               if (!payloadRows.length) return toast.error("Pilih kegiatan SPK atau BAST.");
-              setSpkUrl(null);
-              setBastUrl(null);
+              setSpkWord(null);
+              setBastWord(null);
               setSpkExcel(null);
               setBastExcel(null);
-              setExpiresAtInfo("");
 
               generateDocs({
                 variables: {
@@ -707,15 +692,15 @@ export default function BastSpkPage() {
 
           <div className="grid w-full sm:w-auto gap-2 sm:grid-cols-2">
             {[
-              { kind: "SPK", url: spkUrl, excel: spkExcel },
-              { kind: "BAST", url: bastUrl, excel: bastExcel },
-            ].map(({ kind, url, excel }) => (
+              { kind: "SPK", word: spkWord, excel: spkExcel },
+              { kind: "BAST", word: bastWord, excel: bastExcel },
+            ].map(({ kind, word, excel }) => (
               <React.Fragment key={kind}>
                 <button
                   type="button"
                   className="rounded bg-blue-700 px-4 py-2 text-white disabled:opacity-50"
-                  disabled={!url || genLoading}
-                  onClick={() => url && window.open(url, "_blank", "noopener")}
+                  disabled={!word || genLoading}
+                  onClick={() => word && downloadFile(word)}
                 >
                   Unduh {kind} (Word)
                 </button>
@@ -723,19 +708,25 @@ export default function BastSpkPage() {
                   type="button"
                   className="rounded bg-emerald-700 px-4 py-2 text-white disabled:opacity-50"
                   disabled={!excel || genLoading}
-                  onClick={() => excel && downloadExcel(excel)}
+                  onClick={() => excel && downloadFile(excel)}
                 >
                   Unduh lampiran {kind} (Excel)
                 </button>
               </React.Fragment>
             ))}
+            <button type="button"
+              className="rounded bg-orange-700 px-4 py-2 font-semibold text-white disabled:opacity-50 sm:col-span-2"
+              disabled={!files.length || zipping || genLoading}
+              onClick={downloadAll}
+            >
+              {zipping ? "Menyiapkan ZIP…" : "Unduh semua (ZIP)"}
+            </button>
           </div>
         </div>
 
-        {expiresAtInfo && (
+        {files.length > 0 && (
           <p className="mt-2 text-sm text-gray-600">
-            Unduh Excel sebelum berpindah halaman atau periode. Tautan Word berlaku hingga{" "}
-            <b>{expiresAtInfo}</b>
+            {files.length} berkas siap diunduh. Simpan sebelum mengubah isian atau meninggalkan halaman.
           </p>
         )}
 

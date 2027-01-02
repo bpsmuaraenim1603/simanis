@@ -19,7 +19,6 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt/dist/jwt.service';
 import { APP_GUARD } from '@nestjs/core/constants';
 import { ScheduleModule } from '@nestjs/schedule';
-import { TempDocCleanupService } from './temp-doc-cleanup.service';
 import { SubSurveyStatusJob } from './jobs/subsurvey-status.job';
 @Module({
   imports: [
@@ -53,7 +52,6 @@ import { SubSurveyStatusJob } from './jobs/subsurvey-status.job';
     ConfigService,
     JwtService,
     { provide: APP_GUARD, useClass: AuthGuard },
-    TempDocCleanupService,
     SubSurveyStatusJob,
   ],
   exports: [],

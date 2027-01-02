@@ -4011,81 +4011,6 @@ export class SurveyActivityService {
     return doc.getZip().generate({ type: 'nodebuffer' }) as Buffer;
   }
 
-  private async uploadAdminDoc(buffer: Buffer, filename: string) {
-    const bucket = process.env.SUPABASE_ADMIN_DOC_BUCKET || 'admin-docs';
-    const objectPath = `${new Date().getFullYear()}/${randomUUID()}-${filename}`;
-
-    const { error } = await supabase.storage
-      .from(bucket)
-      .upload(objectPath, buffer, {
-        upsert: true,
-        contentType:
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      });
-
-    if (error) throw new BadRequestException(error.message);
-
-    const signed = await supabase.storage
-      .from(bucket)
-      .createSignedUrl(objectPath, 60 * 60 * 24);
-    if (!signed?.data?.signedUrl)
-      throw new BadRequestException('Gagal membuat signed url');
-    return signed.data.signedUrl;
-  }
-
-  private getMonthlyStaffDocTtlHours() {
-    const raw = process.env.MONTHLY_STAFF_DOC_TTL_HOURS;
-    const n = Number(raw);
-    if (!raw) return 24;
-    if (Number.isFinite(n) && n > 0) return n;
-    return 24;
-  }
-
-  private async uploadMonthlyStaffDoc(buffer: Buffer, filename: string) {
-    try {
-      const bucket = 'monthly-staff-docs';
-      const objectPath = `${new Date().getFullYear()}/${randomUUID()}-${filename}`;
-
-      const res = await supabase.storage
-        .from(bucket)
-        .upload(objectPath, buffer, {
-          upsert: true,
-          contentType:
-            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        });
-
-      if (res.error) {
-        console.error('SUPABASE UPLOAD ERROR:', res.error);
-        throw new BadRequestException(res.error.message);
-      }
-
-      const ttlHours = this.getMonthlyStaffDocTtlHours();
-      const signed = await supabase.storage
-        .from(bucket)
-        .createSignedUrl(objectPath, Math.floor(ttlHours * 60 * 60));
-
-      if (signed.error) {
-        console.error('SUPABASE SIGN ERROR:', signed.error);
-        throw new BadRequestException(signed.error.message);
-      }
-
-      if (!signed?.data?.signedUrl)
-        throw new BadRequestException('Gagal membuat signed url');
-
-      return {
-        signedUrl: signed.data.signedUrl,
-        bucket,
-        objectPath,
-        expiresAt: new Date(Date.now() + ttlHours * 60 * 60 * 1000),
-      };
-    } catch (e) {
-      console.error('UPLOAD MONTHLY STAFF DOC FAILED:', e);
-      throw e instanceof BadRequestException
-        ? e
-        : new BadRequestException(String((e as any)?.message ?? e));
-    }
-  }
-
   async generateMonthlyStaffDocs(input: {
     userId: string;
     month: number;
@@ -4110,77 +4035,34 @@ export class SurveyActivityService {
   }) {
     const built = await this.generateMonthlyStaffDocsBuffers(input);
 
-    let spk: Awaited<ReturnType<typeof this.uploadMonthlyStaffDoc>> | null =
-      null;
-    let bast: Awaited<ReturnType<typeof this.uploadMonthlyStaffDoc>> | null =
-      null;
-
-    try {
-      if (built.spkBuffer)
-        spk = await this.uploadMonthlyStaffDoc(
-          built.spkBuffer,
-          built.spkFileName,
-        );
-      if (built.bastBuffer)
-        bast = await this.uploadMonthlyStaffDoc(
-          built.bastBuffer,
-          built.bastFileName,
-        );
-      const data: Prisma.TempDocCreateManyInput[] = [];
-      if (spk)
-        data.push({
-          bucket: spk.bucket,
-          path: spk.objectPath,
-          kind: 'SPK' as const,
-          userId: input.userId,
-          expiresAt: spk.expiresAt,
-        });
-      if (bast)
-        data.push({
-          bucket: bast.bucket,
-          path: bast.objectPath,
-          kind: 'BAST' as const,
-          userId: input.userId,
-          expiresAt: bast.expiresAt,
-        });
-      await this.prisma.tempDoc.createMany({ data });
-      await this.upsertMonthlyAdminDocRecap({
-        userId: input.userId,
-        year: input.year,
-        month: input.month,
-        ppkUserId: input.ppkId,
-        ppkName: input.ppkName,
-        ppkNip: input.ppkNip,
-        nomorSPK: built.nomorSPK,
-        nomorBAST: built.nomorBAST,
-        rows: input.rows.map((r) => ({
-          subSurveyActivityId: r.subSurveyActivityId,
-        })),
-      });
-    } catch (e) {
-      const bucket =
-        process.env.SUPABASE_MONTHLY_STAFF_DOC_BUCKET || 'monthly-staff-docs';
-      await this.storage.removeMany(bucket, [
-        spk?.objectPath,
-        bast?.objectPath,
-      ]);
-      throw e;
-    }
-
-    return {
-      spkExcel: built.spkExcel && {
-        filename: built.spkExcel.filename,
-        base64: built.spkExcel.buffer.toString('base64'),
-      },
-      bastExcel: built.bastExcel && {
-        filename: built.bastExcel.filename,
-        base64: built.bastExcel.buffer.toString('base64'),
-      },
-      spkUrl: spk?.signedUrl ?? '',
-      bastUrl: bast?.signedUrl ?? '',
+    const encode = (file: { filename: string; buffer: Buffer } | null) =>
+      file && { filename: file.filename, base64: file.buffer.toString('base64') };
+    const spkWord = built.spkBuffer && encode({ filename: built.spkFileName, buffer: built.spkBuffer });
+    const bastWord = built.bastBuffer && encode({ filename: built.bastFileName, buffer: built.bastBuffer });
+    const spkExcel = encode(built.spkExcel);
+    const bastExcel = encode(built.bastExcel);
+    await this.upsertMonthlyAdminDocRecap({
+      userId: input.userId,
+      year: input.year,
+      month: input.month,
+      ppkUserId: input.ppkId,
+      ppkName: input.ppkName,
+      ppkNip: input.ppkNip,
       nomorSPK: built.nomorSPK,
       nomorBAST: built.nomorBAST,
-      expiresAt: (spk ?? bast)!.expiresAt,
+      rows: built.recapRows,
+    });
+
+    // Retain the string response for legacy clients without uploading files.
+    const dataUri = (file: typeof spkWord) => file
+      ? 'data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,' + file.base64
+      : '';
+    return {
+      spkWord, bastWord, spkExcel, bastExcel,
+      get spkUrl() { return dataUri(spkWord); },
+      get bastUrl() { return dataUri(bastWord); },
+      nomorSPK: built.nomorSPK,
+      nomorBAST: built.nomorBAST,
     };
   }
 
@@ -4278,7 +4160,8 @@ export class SurveyActivityService {
 
     const spkEligibleRows = preparedRows.filter((r) => r.includeSPK);
     const bastEligibleRows = preparedRows.filter((r) => r.includeBAST);
-    const eligibleRows = [...spkEligibleRows, ...bastEligibleRows];
+    // A BAST can refer to an earlier contract. Never extend the current SPK with those dates.
+    const contractRows = spkEligibleRows.length ? spkEligibleRows : bastEligibleRows;
 
     if (spkEligibleRows.length === 0 && bastEligibleRows.length === 0) {
       throw new BadRequestException(
@@ -4287,10 +4170,10 @@ export class SurveyActivityService {
     }
 
     const minStart = new Date(
-      Math.min(...eligibleRows.map((r) => r.startDate.getTime())),
+      Math.min(...contractRows.map((r) => r.startDate.getTime())),
     );
     const maxEnd = new Date(
-      Math.max(...eligibleRows.map((r) => r.endDate.getTime())),
+      Math.max(...contractRows.map((r) => r.endDate.getTime())),
     );
 
     const numbers = await this.documentNumbers(input.year, {
@@ -4504,6 +4387,7 @@ export class SurveyActivityService {
       : null;
 
     return {
+      recapRows: preparedRows.map(({ subSurveyActivityId }) => ({ subSurveyActivityId })),
       spkExcel,
       bastExcel,
       spkBuffer,
