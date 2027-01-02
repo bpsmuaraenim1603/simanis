@@ -22,6 +22,8 @@ import { currentPeriod } from './monthly-document-numbers';
 
 @InputType()
 export class IndicatorImportRow {
+  @Field({ nullable: true }) unit?: string;
+  @Field(() => Float, { nullable: true }) pkTarget?: number;
   @Field(() => Int) row!: number;
   @Field() name!: string;
   @Field({ nullable: true }) code?: string;
@@ -34,6 +36,26 @@ export class IndicatorImportRow {
   @Field(() => ID, { nullable: true }) employeeId?: string;
 }
 
+function unit(value?: string) {
+  const u = value || 'Persen';
+  if (!['Persen', 'Poin'].includes(u)) bad('Satuan harus Persen atau Poin.');
+  return u;
+}
+function annualTarget(value?: number) {
+  if (value == null) return null;
+  if (!Number.isFinite(value) || value < 0)
+    bad('Target PK tidak boleh negatif.');
+  return value;
+}
+function contract(r: { target?: number; outcome?: string }) {
+  const target = r.target ?? 100;
+  if (!Number.isFinite(target) || target < 0 || target > 100)
+    bad('Target penyelesaian kegiatan IKI harus 0–100%.');
+  return {
+    target,
+    outcome: r.outcome?.trim() ? clean(r.outcome, 'Sasaran') : null,
+  };
+}
 export async function insertIndicators(
   tx: DB,
   actor: string,
@@ -67,12 +89,14 @@ export async function insertIndicators(
         target > 100
       )
         throw new BadRequestException(
-          'Target harus 0–100 pada baris ' + r.row + '.',
+          'Target kegiatan harus 0–100% pada baris ' + r.row + '.',
         );
       return {
         year,
         code,
         createdBy: actor,
+        unit: unit(r.unit),
+        pkTarget: annualTarget(r.pkTarget),
         target,
         name: clean(r.name, 'Indikator baris ' + r.row),
         objective: clean(r.objective ?? '', 'Tujuan baris ' + r.row),
@@ -103,7 +127,7 @@ export async function insertIndicators(
       access.requireTeam(teamId);
       const name = clean(r.name, 'IKI Ketua Tim baris ' + r.row, 500);
       unique(r.row, ikuId, teamId, name.toUpperCase());
-      return { teamId, ikuId, name };
+      return { teamId, ikuId, name, ...contract(r) };
     });
     const existing = await tx.iki.findMany({
       where: { iku: { year }, teamId: { in: access.teams.map((t) => t.id) } },
@@ -143,13 +167,18 @@ export async function insertIndicators(
           '.',
       );
     if (!supervisors.has(employeeId))
-      bad('Pilih kategori Pegawai Organik (akses Pengawas) pada baris ' + r.row + '.');
+      bad(
+        'Pilih kategori Pegawai Organik (akses Pengawas) pada baris ' +
+          r.row +
+          '.',
+      );
     if (parent.employees.some((p) => p.employeeId === employeeId))
       bad('IKI Pegawai baris ' + r.row + ' sudah terdaftar.');
     unique(r.row, ikiId, employeeId);
     return {
       ikiId,
       employeeId,
+      ...contract(r),
       name: clean(r.name, 'IKI Pegawai baris ' + r.row, 500),
     };
   });
@@ -158,6 +187,8 @@ export async function insertIndicators(
 
 @InputType()
 export class IkuInput {
+  @Field({ nullable: true }) unit?: string;
+  @Field(() => Float, { nullable: true }) pkTarget?: number;
   @Field(() => ID, { nullable: true }) id?: string;
   @Field(() => Int) year!: number;
   @Field() code!: string;
@@ -168,6 +199,9 @@ export class IkuInput {
 }
 @InputType()
 export class IkiInput {
+  @Field({ nullable: true }) outcome?: string;
+  @Field(() => Float, { nullable: true }) target?: number;
+
   @Field(() => ID, { nullable: true }) id?: string;
   @Field(() => ID) ikuId!: string;
   @Field(() => ID) teamId!: string;
@@ -185,6 +219,9 @@ class IndicatorActivity {
 }
 @InputType()
 export class EmployeeIkiInput {
+  @Field({ nullable: true }) outcome?: string;
+  @Field(() => Float, { nullable: true }) target?: number;
+
   @Field(() => ID, { nullable: true }) id?: string;
   @Field(() => ID) ikiId!: string;
   @Field(() => ID) employeeId!: string;
@@ -197,6 +234,9 @@ class EmployeeChoice {
 }
 @ObjectType()
 class EmployeeIndicator {
+  @Field({ nullable: true }) outcome?: string;
+  @Field(() => Float, { nullable: true }) target?: number;
+
   @Field(() => ID) id!: string;
   @Field() name!: string;
   @Field(() => ID) employeeId!: string;
@@ -205,6 +245,9 @@ class EmployeeIndicator {
 }
 @ObjectType()
 class TeamIndicator {
+  @Field({ nullable: true }) outcome?: string;
+  @Field(() => Float, { nullable: true }) target?: number;
+
   @Field(() => [EmployeeIndicator]) employees!: EmployeeIndicator[];
   @Field(() => ID) id!: string;
   @Field() name!: string;
@@ -216,6 +259,8 @@ class TeamIndicator {
 }
 @ObjectType()
 class AnnualIndicator {
+  @Field({ nullable: true }) unit?: string;
+  @Field(() => Float, { nullable: true }) pkTarget?: number;
   @Field(() => ID) id!: string;
   @Field() code!: string;
   @Field() name!: string;
@@ -299,6 +344,7 @@ export async function indicatorAccess(
   return {
     id,
     admin,
+    primaryRole: user.primaryRole,
     teams,
     requireTeam,
     owns: (team: string) => ids.has(team),
@@ -465,6 +511,7 @@ export class IndicatorResolver {
                       UserProgress: {
                         select: {
                           userId: true,
+                          superVisorId: true,
                           progressRole: true,
                           _count: {
                             select: {
@@ -504,7 +551,13 @@ export class IndicatorResolver {
           .map(({ activity }) => {
             assignments.set(
               activity.id,
-              new Set(activity.UserProgress.map((p) => p.userId)),
+              new Set(
+                activity.UserProgress.flatMap((p) =>
+                  p.progressRole === 'PETUGAS' && p.superVisorId
+                    ? [p.userId, p.superVisorId]
+                    : [p.userId],
+                ),
+              ),
             );
             return activityProgress(
               {
@@ -521,6 +574,8 @@ export class IndicatorResolver {
           id: i.id,
           name: i.name,
           teamId: i.teamId,
+          outcome: i.outcome,
+          target: i.target,
           team: i.team.name,
           chief: i.team.chief.name,
           editable: access.owns(i.teamId),
@@ -528,6 +583,8 @@ export class IndicatorResolver {
           employees: i.employees.map((e) => ({
             id: e.id,
             name: e.name,
+            outcome: e.outcome,
+            target: e.target,
             employeeId: e.employeeId,
             employee: e.employee.name,
             activities:
@@ -567,13 +624,15 @@ export class IndicatorResolver {
       input.target < 0 ||
       input.target > 100
     )
-      bad('Target harus antara 0 dan 100 persen.');
+      bad('Target kegiatan harus 0–100%.');
     const data = {
       code: clean(input.code, 'Kode IKU', 50).toUpperCase(),
       name: clean(input.name, 'Indikator'),
       objective: clean(input.objective, 'Tujuan'),
       outcome: clean(input.outcome, 'Sasaran'),
       target: input.target,
+      unit: unit(input.unit),
+      pkTarget: annualTarget(input.pkTarget),
     };
     return write(this.db, async (tx) => {
       const access = await indicatorAccess(tx, ctx.req.user.id);
@@ -591,6 +650,7 @@ export class IndicatorResolver {
   @Mutation(() => ID)
   async saveIki(@Context() ctx: ContextUser, @Args('input') input: IkiInput) {
     const data = {
+      ...contract(input),
       name: clean(input.name, 'IKI', 500),
       teamId: input.teamId,
       ikuId: input.ikuId,
@@ -605,7 +665,7 @@ export class IndicatorResolver {
         where: { id: input.id },
         include: {
           iku: true,
-          _count: { select: { links: true, employees: true } },
+          _count: { select: { links: true, employees: true, reports: true } },
         },
       });
       if (!old) throw new NotFoundException('IKI tidak ditemukan.');
@@ -613,7 +673,7 @@ export class IndicatorResolver {
       if (old.iku.year !== parent.year)
         bad('Tahun indikator tidak boleh dipindahkan.');
       if (
-        (old._count.links || old._count.employees) &&
+        (old._count.links || old._count.employees || old._count.reports) &&
         (old.ikuId !== data.ikuId || old.teamId !== data.teamId)
       )
         bad(
@@ -652,10 +712,14 @@ export class IndicatorResolver {
       const access = await indicatorAccess(tx, ctx.req.user.id);
       const item = await tx.iki.findUnique({
         where: { id },
-        include: { _count: { select: { links: true, employees: true } } },
+        include: {
+          _count: { select: { links: true, employees: true, reports: true } },
+        },
       });
       if (!item) throw new NotFoundException('IKI tidak ditemukan.');
       access.requireTeam(item.teamId);
+      if (item._count.reports)
+        bad('IKI memiliki laporan triwulanan dan tidak bisa dihapus.');
       if (item._count.employees)
         bad('IKI Ketua Tim masih memiliki IKI Pegawai.');
       if (item._count.links)
@@ -675,6 +739,7 @@ export class IndicatorResolver {
     @Args('input') input: EmployeeIkiInput,
   ) {
     const data = {
+      ...contract(input),
       name: clean(input.name, 'IKI Pegawai', 500),
       ikiId: input.ikiId,
       employeeId: input.employeeId,

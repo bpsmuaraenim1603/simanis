@@ -1,0 +1,170 @@
+.welcome {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background:
+    linear-gradient(180deg, #401400db, #6b26002e 22%, transparent 34%, #571900b8 69%, #381000f5),
+    linear-gradient(100deg, #be450040, #ff8d2410 45%, #eb6000aa),
+    url("/bps-muara-enim.jpg") 76% center / cover no-repeat #b74709;
+  --welcome-link: #a13b00;
+  --welcome-paper: #fffdf9;
+  --welcome-ink: #351c0d;
+}
+.dark .welcome {
+  --welcome-link: #ffad65;
+  --welcome-paper: rgb(var(--ui-surface));
+  --welcome-ink: rgb(var(--ui-ink));
+}
+.welcome.waiting {
+  align-items: center;
+  justify-content: center;
+  color: white;
+}
+.welcome > header,
+.welcome-body {
+  width: min(1140px, 92%);
+  margin: auto;
+  display: flex;
+  align-items: center;
+}
+.welcome > header {
+  margin-block: 0;
+  padding: 23px 0;
+  gap: 14px;
+  color: white;
+  border-bottom: 1px solid #ffffff38;
+  line-height: 1.35;
+}
+.welcome > header img {
+  width: 54px;
+}
+.welcome-body {
+  justify-content: space-between;
+  padding: 40px 0 70px;
+  gap: 32px;
+}
+.welcome-body section {
+  color: white;
+  padding: 0 0 24px 3%;
+  align-self: flex-end;
+  text-shadow: 0 2px 12px #40130099;
+}
+.welcome-body section h1 {
+  font-size: clamp(44px, 7vw, 88px);
+  line-height: 1.2;
+  letter-spacing: -0.04em;
+  font-weight: 700;
+}
+.welcome-body section p {
+  font-size: clamp(17px, 2vw, 24px);
+  margin: 12px 0 32px;
+  color: #fff6ea;
+}
+.welcome-body section a {
+  display: inline-block;
+  font-weight: 600;
+  font-size: 14px;
+  color: #ffdaac;
+}
+.welcome-mark {
+  display: flex;
+  align-items: end;
+  gap: 6px;
+  height: 48px;
+  margin-bottom: 18px;
+}
+.welcome-mark i {
+  width: 12px;
+  border-radius: 5px;
+  background: #ff852f;
+}
+.welcome-mark i:nth-child(3n + 1) {
+  background: #ffaf52;
+}
+.welcome-mark i:nth-child(3n + 2) {
+  background: #ffd19b;
+}
+.welcome-card {
+  width: min(100%, 448px);
+  color: var(--welcome-ink);
+  border-radius: 22px;
+  overflow: hidden;
+  box-shadow: 0 22px 54px #40160055;
+}
+.welcome-card:before {
+  content: "";
+  height: 7px;
+  display: block;
+  background: linear-gradient(90deg, #e65b08, #ffab4c);
+}
+.welcome-card > div {
+  border-radius: 0;
+  background: var(--welcome-paper);
+}
+.welcome-card input:not([type="submit"]) {
+  min-height: 46px;
+  border: 1px solid rgb(var(--ui-line));
+  border-radius: 10px;
+  padding-inline: 12px 42px;
+  font-size: 16px;
+}
+.welcome-card input:focus-visible {
+  outline: 2px solid #ef741a;
+}
+.welcome-card .text-blue-700 {
+  color: var(--welcome-link);
+}
+.welcome-card .bg-blue-700,
+.welcome-card input[type="submit"] {
+  background: linear-gradient(106deg, #af3900, #cb4b00);
+  border-radius: 12px;
+  margin-block: 18px 8px;
+}
+.welcome-card input[type="submit"]:hover {
+  filter: brightness(.92);
+}
+@media (max-width: 800px) {
+  .welcome:not(.waiting) {
+    background:
+      linear-gradient(180deg, #461501ef, #70290042 25%, #5e1a001a 39%, #672100ee 74%, #a33600) top / 100% 360px no-repeat,
+      url("/bps-muara-enim.jpg") center top / auto 360px no-repeat,
+      #a33600;
+  }
+  .welcome > header {
+    font-size: 12px;
+    padding: 14px 0;
+    gap: 8px;
+  }
+  .welcome > header img {
+    width: 40px;
+  }
+  .welcome-body {
+    flex-direction: column;
+    gap: 20px;
+    margin-block: 0 auto;
+    padding: 106px 0 24px;
+  }
+  .welcome-body section {
+    align-self: center;
+    text-align: center;
+    padding: 0;
+  }
+  .welcome-body section h1 {
+    font-size: 36px;
+  }
+  .welcome-body section p {
+    font-size: 14px;
+    margin: 4px 0;
+  }
+  .welcome-body section a,
+  .welcome-mark {
+    display: none;
+  }
+  .welcome-card > div > div {
+    padding-inline: 4px;
+  }
+  .welcome-card h1 {
+    font-size: 21px;
+  }
+}
+

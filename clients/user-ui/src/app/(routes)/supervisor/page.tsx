@@ -12,7 +12,7 @@ import {
 } from "@apollo/client";
 import useUser from "@/src/hooks/useUser";
 import { useRouter } from "next/navigation";
-import { OfflinePanel, useOnline } from "@/src/components/OfflinePanel";
+import { FieldCopy, useOnline } from "@/src/components/OfflinePanel";
 import { send, useFieldPhoto, SUPERVISOR_ACTIVITIES } from "@/src/utils/fieldApi";
 import { GET_USER_PROGRESS_PAGE_BY_SUBSURVEY_ID } from "@/src/graphql/actions/find-usersurveyprogress-page.action";
 import { GET_USER_PROGRESS_BY_ID } from "@/src/graphql/actions/find-userprogress-byid.action";
@@ -508,17 +508,17 @@ export default function SupervisorManagePage() {
 
   return (
     <div className="field-page max-w-screen-xl mx-auto px-3 sm:px-6 md:px-8 py-6 space-y-4 font-Poppins">
-      <div className="bg-orange-50 rounded-lg p-3 md:p-4 shadow flex items-center justify-between">
+      <div className="page-title rounded-lg p-3 md:p-4 shadow flex items-center justify-between">
         <h1 className="text-base md:text-lg font-bold">Panel Pengawas</h1>
         {disabled && (
           <span className="text-xs text-gray-500">Memuat data…</span>
         )}
       </div>
 
-      <OfflinePanel owner={currentUser.id} review detail={viewMode==="detail"&&currentUP?.id===selectedUserProgressId&&currentUP?.samples?currentUP:undefined}/>
+      <FieldCopy owner={currentUser.id} review detail={viewMode==="detail"&&currentUP?.id===selectedUserProgressId&&currentUP?.samples?currentUP:undefined}/>
       {/* ===== MODE 1: LIST KEGIATAN (seperti User) ===== */}
       {viewMode === "activity" ? (
-        <div className="bg-blue-50 rounded-xl p-4 shadow space-y-3">
+        <div className="page-panel rounded-xl p-4 shadow space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div>
               <div className="text-base font-bold">Pilih Kegiatan Survei</div>
@@ -595,7 +595,7 @@ export default function SupervisorManagePage() {
 
       {/* ===== MODE 2: LIST BLOK (berdasarkan kegiatan terpilih) ===== */}
       {viewMode === "blocks" ? (
-        <div className="bg-blue-50 rounded-xl p-4 shadow space-y-3">
+        <div className="page-panel rounded-xl p-4 shadow space-y-3">
           <div>
             <div className="flex items-center justify-between gap-2">
               <div className="text-base font-bold">Daftar Blok</div>
@@ -733,7 +733,7 @@ export default function SupervisorManagePage() {
 
       {/* ===== MODE 3: DETAIL (approve sampel) ===== */}
       {viewMode === "detail" ? (
-        <div className="bg-blue-50 rounded-xl p-4 shadow space-y-4">
+        <div className="page-panel rounded-xl p-4 shadow space-y-4">
           <div className="flex items-center justify-end gap-2">
             <button
               type="button"

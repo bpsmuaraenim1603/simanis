@@ -1,6 +1,12 @@
 import { gql } from "@apollo/client";
 
-export type IkiOption = { id: string; name: string; year: number; code: string; ikuName: string };
+export type IkiOption = {
+  id: string;
+  name: string;
+  year: number;
+  code: string;
+  ikuName: string;
+};
 export type Activity = {
   id: string;
   name: string;
@@ -10,6 +16,8 @@ export type Activity = {
   complete: boolean;
 };
 export type EmployeeIki = {
+  outcome?: string;
+  target?: number;
   id: string;
   name: string;
   employeeId: string;
@@ -17,6 +25,8 @@ export type EmployeeIki = {
   activities: Activity[];
 };
 export type Iki = {
+  outcome?: string;
+  target?: number;
   employees: EmployeeIki[];
   id: string;
   name: string;
@@ -27,6 +37,8 @@ export type Iki = {
   activities: Activity[];
 };
 export type Iku = {
+  unit?: string;
+  pkTarget?: number | null;
   id: string;
   code: string;
   name: string;
@@ -76,6 +88,8 @@ export const ANNUAL_INDICATORS = gql`
         code
         name
         objective
+        unit
+        pkTarget
         outcome
         target
         total
@@ -86,6 +100,8 @@ export const ANNUAL_INDICATORS = gql`
           id
           name
           teamId
+          target
+          outcome
           team
           chief
           editable
@@ -93,6 +109,8 @@ export const ANNUAL_INDICATORS = gql`
             id
             name
             employeeId
+            target
+            outcome
             employee
             activities {
               id
@@ -149,7 +167,11 @@ export const DELETE_EMPLOYEE = gql`
 `;
 
 export const IMPORT_INDICATORS = gql`
-  mutation SurveyImportIndicators($year: Int!, $kind: String!, $rows: [IndicatorImportRow!]!) {
+  mutation SurveyImportIndicators(
+    $year: Int!
+    $kind: String!
+    $rows: [IndicatorImportRow!]!
+  ) {
     importIndicators(year: $year, kind: $kind, rows: $rows)
   }
 `;

@@ -1,134 +1,187 @@
+import { purgeActivityPhotos } from './activity-photos';
 import { SurveyActivityService } from './surveyacts.service';
 import { StorageService } from './storage.service';
 jest.mock('@supabase/supabase-js', () => ({ createClient: () => ({}) }));
 function fixture() {
   const activity: any = {
     id: 'a',
-    name: 'Satu',
     surveyActivityId: 't',
+    name: 'Contoh',
+    status: 'SELESAI',
     photos: null,
     indicatorLink: { ikiId: 'i' },
     UserProgress: [
-      { id: '1', userId: 'p', superVisorId: 's', progressRole: 'PETUGAS' },
-      { id: '2', userId: 'p', superVisorId: 's', progressRole: 'PETUGAS' },
-    ],
-    SuratTugas: [
       {
-        id: 'j',
-        eviLetterPath: 'jobletter/a/u/file.pdf',
-        eviFieldUrl: null,
-        eviSTUrl: null,
+        id: 'p',
+        progressRole: 'PETUGAS',
+        userId: 'u',
+        superVisorId: 's',
+        samples: [{ id: 'sample', photoPath: null }],
       },
     ],
-    SubmitSPJ: [{ id: 's', eviDocumentPath: 'spj/a/u/file.pdf' }],
+    SuratTugas: [],
+    SubmitSPJ: [],
     ContentIssue: [],
     IssueComment: [],
     MonthlyAdminDocRecapItems: [],
   };
+  const parent: any = {
+    id: 't',
+    name: 'Tim',
+    indicators: [
+      { id: 'i', employees: [{ id: 'e' }], reports: [{ quarter: 1 }] },
+    ],
+  };
+  const del = () => ({ deleteMany: jest.fn().mockResolvedValue({ count: 1 }) });
   const db: any = {
-    $transaction: async (f) => f(db),
+    $transaction: async (fn) => fn(db),
     $queryRaw: jest.fn(),
     user: { findUnique: async () => ({ roles: ['Admin'] }) },
     surveyActivity: {
-      findUnique: async () => ({ name: 'Tim', id: 't' }),
-      findMany: async () => [{ id: 't' }],
-      deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+      ...del(),
+      findMany: async () => [parent],
+      findUnique: async () => parent,
     },
-    iki: { count: async () => 0 },
-    subSurveyActivity: {
-      count: async () => 0,
-      findUnique: async () => activity,
-      delete: jest.fn(),
-    },
-    userSample: { count: async ({ where }) => (where.photoPath ? 0 : 8) },
-    notification: { count: async () => 2, deleteMany: jest.fn() },
-    issueComment: { deleteMany: jest.fn() },
-    contentIssue: { deleteMany: jest.fn() },
-    jobLetter: { deleteMany: jest.fn() },
-    submitSPJ: { deleteMany: jest.fn() },
-    userProgress: { deleteMany: jest.fn() },
+    subSurveyActivity: { ...del(), findMany: async () => [activity] },
+    notification: { ...del(), count: async () => 2 },
+    issueComment: del(),
+    contentIssue: del(),
+    jobLetter: del(),
+    submitSPJ: del(),
+    userProgress: del(),
+    iki: del(),
+    employeeIki: del(),
+    quarterlyPerformance: del(),
+    iku: del(),
   };
   const storage = { removeActivityDocuments: jest.fn() };
   const service = new SurveyActivityService(db, null as any, storage as any);
   (service as any).snapshotBeforeLateEntry = jest.fn();
-  return { db, activity, service, storage };
+  return { db, activity, parent, service, storage };
 }
-test.each([
-  [1, 0],
-  [0, 1],
-  [1, 1],
-])('team with %i activities and %i IKI is protected', async (n, k) => {
-  const { service, db } = fixture();
-  const { revision } = await service.teamDeletionPreview('t');
-  db.subSurveyActivity.count = async () => n;
-  db.iki.count = async () => k;
+test('team: running activity blocks even after preview', async () => {
+  const { db, activity, service, storage } = fixture();
+  const { revision } = await service.teamDeletionPreview('t', 'me');
+  activity.status = 'BERJALAN';
   await expect(
-    service.deleteSurveyActivity({ id: 't' }, revision),
-  ).rejects.toThrow(/masih memiliki/);
-  expect(db.surveyActivity.deleteMany).not.toHaveBeenCalled();
+    service.deleteSurveyActivity({ id: 't' }, revision, 'me'),
+  ).rejects.toThrow(/berjalan/);
+  expect(db.subSurveyActivity.deleteMany).not.toHaveBeenCalled();
+  expect(storage.removeActivityDocuments).not.toHaveBeenCalled();
 });
-test('empty team needs current preview and never deletes child activities', async () => {
-  const { service, db } = fixture();
-  await expect(service.deleteSurveyActivity({ id: 't' })).rejects.toThrow(
-    /dikonfirmasi/,
+test('team: removes finished activities and dependent reports, keeps IKU', async () => {
+  const { db, service } = fixture();
+  const { revision, rows } = await service.teamDeletionPreview('t', 'me');
+  expect(Object.fromEntries(rows.map((r) => [r.label, r.count]))).toMatchObject(
+    {
+      'Kegiatan selesai': 1,
+      'IKI Ketua Tim': 1,
+      'IKI Pegawai': 1,
+      'Laporan triwulan': 1,
+      Petugas: 1,
+      Sampel: 1,
+    },
   );
+  await service.deleteSurveyActivity({ id: 't' }, revision, 'me');
+  for (const item of [
+    db.quarterlyPerformance,
+    db.employeeIki,
+    db.iki,
+    db.subSurveyActivity,
+    db.surveyActivity,
+  ])
+    expect(item.deleteMany).toHaveBeenCalled();
+  expect(db.iku.deleteMany).not.toHaveBeenCalled();
+});
+test('empty team and changed report', async () => {
+  const { db, service, parent } = fixture();
+  db.subSurveyActivity.findMany = async () => [];
+  const { revision } = await service.teamDeletionPreview('t', 'me');
+  parent.indicators = [];
+  await expect(
+    service.deleteSurveyActivity({ id: 't' }, revision, 'me'),
+  ).rejects.toThrow(/berubah/);
   await service.deleteSurveyActivity(
     { id: 't' },
-    (await service.teamDeletionPreview('t')).revision,
+    (await service.teamDeletionPreview('t', 'me')).revision,
+    'me',
   );
-  expect(db.surveyActivity.deleteMany).toHaveBeenCalledWith({
-    where: {
-      id: 't',
-      SubSurveyActivity: { none: {} },
-      indicators: { none: {} },
-    },
-  });
-  expect(db.subSurveyActivity.delete).not.toHaveBeenCalled();
+  expect(db.surveyActivity.deleteMany).toHaveBeenCalledTimes(1);
 });
-test.each(['photo', 'pending', 'archive', 'queue', 'changed'])(
-  'blocks %s before cleanup',
-  async (reason) => {
-    const { service, activity, db, storage } = fixture();
-    const { revision } = await service.activityDeletionPreview('a', 'me');
-    if (reason === 'photo') db.userSample.count = async () => 1;
-    if (reason === 'pending') activity.photos = { pending: ['x'] };
-    if (reason === 'archive') activity.photos = { pending: [], archive: 'x' };
-    if (reason === 'queue')
-      activity.photos = { pending: [], nextAttempt: new Date() };
-    if (reason === 'changed') activity.UserProgress.pop();
-    await expect(
-      service.deleteSubSurveyActivity({ id: 'a' }, 'me', revision),
-    ).rejects.toThrow(/foto|arsip ZIP|antrean|berubah/);
-    expect(db.subSurveyActivity.delete).not.toHaveBeenCalled();
-    expect(storage.removeActivityDocuments).not.toHaveBeenCalled();
-  },
-);
-test('unique staff, current scope, all document paths and notifications', async () => {
-  const { service, db, storage, activity } = fixture();
+test('photo, retained originals and ZIP do not block. Changed paths invalidate preview', async () => {
+  const { activity, service, storage } = fixture();
   activity.photos = {
-    pending: [],
-    archiveDeletedAt: new Date(),
-    archive: null,
+    pending: ['samples/a/u/s/a.jpg'],
+    archive: 'activities/a/foto.zip',
   };
-  const { revision, rows } = await service.activityDeletionPreview('a', 'me');
-  expect(Object.fromEntries(rows.map((r) => [r.label, r.count]))).toMatchObject(
-    { Petugas: 1, Pengawas: 1, 'Catatan progres': 2, Sampel: 8, Notifikasi: 2 },
-  );
-  await service.deleteSubSurveyActivity({ id: 'a' }, 'me', revision);
-  expect(storage.removeActivityDocuments).toHaveBeenCalledWith(
+  const { rows, revision, blockers } = await service.activityDeletionPreview(
     'a',
-    ['jobletter/a/u/file.pdf', null, null],
-    ['spj/a/u/file.pdf'],
+    'me',
   );
-  expect(db.notification.deleteMany).toHaveBeenCalled();
+  expect(blockers).toEqual([]);
+  expect(rows.find((r) => r.label === 'Foto satuan')?.count).toBe(1);
+  activity.photos.pending[0] = 'samples/a/u/s/b.jpg';
+  await expect(
+    service.deleteSubSurveyActivity({ id: 'a' }, 'me', revision),
+  ).rejects.toThrow(/berubah/);
+  expect(storage.removeActivityDocuments).not.toHaveBeenCalled();
+  activity.photos.nextAttempt = new Date(Date.now() + 60000);
+  expect(
+    (await service.activityDeletionPreview('a', 'me')).blockers,
+  ).toHaveLength(1);
 });
-test('storage failure rejects transaction', async () => {
-  const { service, storage } = fixture();
+test('single activity removes related data only, storage failures reported', async () => {
+  const { service, db, storage } = fixture();
   const { revision } = await service.activityDeletionPreview('a', 'me');
-  storage.removeActivityDocuments.mockRejectedValue(new Error('Storage gagal'));
+  storage.removeActivityDocuments.mockRejectedValueOnce(
+    new Error('Storage gagal'),
+  );
   await expect(
     service.deleteSubSurveyActivity({ id: 'a' }, 'me', revision),
   ).rejects.toThrow(/Storage gagal/);
+  await service.deleteSubSurveyActivity({ id: 'a' }, 'me', revision);
+  expect(db.notification.deleteMany).toHaveBeenCalled();
+  expect(db.iki.deleteMany).not.toHaveBeenCalled();
+});
+test('purge scoped originals and split archive, including partial retry', async () => {
+  const archive = 'activities/a/foto.zip.parts.json';
+  const files = new Set([
+    'samples/a/u/s/a.jpg',
+    archive,
+    'activities/a/foto.zip.part-0',
+    'activities/a/other.zip',
+  ]);
+  const remove = jest.fn(async (paths) => ({
+    data: paths.map((name) => {
+      files.delete(name);
+      return { name };
+    }),
+  }));
+  const bucket = {
+    remove,
+    list: async (dir) => ({
+      data: [...files]
+        .filter((k) => k.startsWith(dir + '/'))
+        .map((k) => ({ name: k.slice(dir.length + 1) })),
+    }),
+  };
+  const sb: any = { storage: { from: () => bucket } };
+  const input = {
+    id: 'a',
+    archive,
+    checkArchive: true,
+    originals: ['samples/a/u/s/a.jpg'],
+  };
+  await expect(
+    purgeActivityPhotos(sb, {
+      ...input,
+      originals: ['samples/b/u/s/file.jpg'],
+    }),
+  ).rejects.toThrow(/Lokasi/);
+  expect(remove).not.toHaveBeenCalled();
+  await purgeActivityPhotos(sb, input);
+  expect([...files]).toEqual(['activities/a/other.zip']);
+  await purgeActivityPhotos(sb, input);
 });
 test('scope validation, partial removal failure and retry', async () => {
   const store = Object.create(StorageService.prototype);

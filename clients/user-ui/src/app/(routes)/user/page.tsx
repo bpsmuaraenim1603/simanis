@@ -5,7 +5,7 @@ import { GET_USER_PROGRESS_BY_USER_ID_LITE } from "@/src/graphql/actions/find-us
 import { GET_USER_PROGRESS_BY_ID } from "@/src/graphql/actions/find-userprogress-byid.action";
 import { PATCH_USER_SAMPLES } from "@/src/graphql/actions/patch-usersamples.action";
 import useUser from "@/src/hooks/useUser";
-import { OfflinePanel, useOnline } from "@/src/components/OfflinePanel";
+import { FieldCopy, useOnline } from "@/src/components/OfflinePanel";
 import { send, useFieldPhoto } from "@/src/utils/fieldApi";
 import { useApolloClient, useLazyQuery, useMutation } from "@apollo/client";
 import { Dialog, Transition } from "@headlessui/react";
@@ -737,17 +737,17 @@ export default function UserPage() {
 
   return (
     <div className="field-page max-w-screen-xl mx-auto px-3 sm:px-6 md:px-8 py-4 space-y-4 font-Poppins">
-      <div className="bg-orange-50 rounded-lg p-3 md:p-4 font-bold text-lg md:text-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 shadow-md">
+      <div className="page-title rounded-lg p-3 md:p-4 font-bold text-lg md:text-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 shadow-md">
         <span>Panel Petugas</span>
       </div>
-      <OfflinePanel owner={user.id} detail={detail}/>
+      <FieldCopy owner={user.id} detail={detail}/>
       {selectedBlock && !detail && !upDetailLoading && <p role="alert" className="text-red-700">Rincian belum tersedia. Periksa jaringan atau buka salinan di Ruang lapangan.</p>}
 
-      <div className="bg-blue-100 rounded-lg p-4 shadow-md">
+      <div className="page-panel rounded-lg p-4 shadow-md">
         <form onSubmit={(e) => e.preventDefault()} className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-base md:text-lg font-bold">
-              Update Data Petugas
+              Penugasan saya
             </h3>
             {viewMode !== "list" && (
               <button
@@ -763,7 +763,7 @@ export default function UserPage() {
           {viewMode === "list" ? (
             <div className="space-y-2">
               <p className="text-sm opacity-80">
-                Pilih kegiatan survei untuk melihat assignment per blok.
+                Pilih kegiatan untuk melihat penugasan per blok.
               </p>
 
               {upLoading ? (
@@ -810,37 +810,14 @@ export default function UserPage() {
                           </span>
                         </div>
 
-                        <div className="mt-2 w-full gap-2 text-sm">
-                          <div className="rounded-md bg-blue-50 p-2">
-                            <div>Assigned</div>
-                            <div className="font-semibold">
-                              {c.totals.totalAssigned}
-                            </div>
+                        <div className="task-totals">
+                            <span>Target<b>{c.totals.totalAssigned ?? 0}</b></span>
+                            <span>Dikirim<b>{c.totals.submitCount ?? 0}</b></span>
+                            <span>Disetujui<b>{c.totals.approvedCount ?? 0}</b></span>
                           </div>
-                        </div>
-                        <div className="mt-2 grid grid-cols-2 gap-2 text-sm">
-                          <div className="rounded-md bg-green-50 p-2">
-                            <div>Submit</div>
-                            <div className="font-semibold">
-                              {c.totals.submitCount}
-                            </div>
-                          </div>
-                          <div className="rounded-md bg-emerald-50 p-2">
-                            <div>Approved</div>
-                            <div className="font-semibold">
-                              {c.totals.approvedCount}
-                            </div>
-                          </div>
-                          {/* <div className="rounded-md bg-red-50 p-2">
-                            <div>Rejected</div>
-                            <div className="font-semibold">
-                              {c.totals.rejectedCount}
-                            </div>
-                          </div> */}
-                        </div>
 
                         <div className="mt-2 text-sm">
-                          Jumlah Blok Assignment:{" "}
+                          Jumlah blok:{" "}
                           <span className="font-medium">
                             {c.blocks.length || "-"}
                           </span>
@@ -895,31 +872,10 @@ export default function UserPage() {
                             </span>
                           </div>
 
-                          <div className="mt-2 w-full text-sm">
-                            <div className="rounded-md bg-blue-50 p-2">
-                              <div>Assigned</div>
-                              <div className="font-semibold">
-                                {row?.totalAssigned ?? 0}
-                              </div>
-                            </div>
-                          </div>
-                          <div className="mt-2 grid grid-cols-2 gap-2 text-sm">
-                            <div className="rounded-md bg-green-50 p-2">
-                              <div>Submit</div>
-                              <div className="font-semibold">
-                                {row?.submitCount ?? 0}
-                              </div>
-                            </div>
-                            <div className="rounded-md bg-emerald-50 p-2">
-                              <div>Approved</div>
-                              <div className="font-semibold">
-                                {row?.approvedCount ?? 0}
-                              </div>
-                            </div>
-                            {/* <div className="rounded-md bg-red-50 p-2">
-                              <div>Rejected</div>
-                              <div className="font-semibold">{row?.rejectedCount ?? 0}</div>
-                            </div> */}
+                          <div className="task-totals">
+                            <span>Target<b>{row?.totalAssigned ?? 0}</b></span>
+                            <span>Dikirim<b>{row?.submitCount ?? 0}</b></span>
+                            <span>Disetujui<b>{row?.approvedCount ?? 0}</b></span>
                           </div>
                         </button>
                       ))}

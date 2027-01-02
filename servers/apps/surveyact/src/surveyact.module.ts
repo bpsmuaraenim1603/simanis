@@ -1,3 +1,4 @@
+import { SurveyPerformanceResolver } from './perf-resolver';
 import { IndicatorResolver } from './indicators';
 import { Module } from '@nestjs/common';
 import { SurveyActivityService } from './surveyacts.service';
@@ -46,6 +47,7 @@ import { SubSurveyStatusJob } from './jobs/subsurvey-status.job';
     StorageService,
     SurveyActivityResolver,
     IndicatorResolver,
+    SurveyPerformanceResolver,
     UserSampleResolver,
     PrismaService,
     ConfigService,

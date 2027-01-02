@@ -59,7 +59,7 @@ export const SideBar = () => {
   };
 
   const asideClass = [
-    "fixed top-0 left-0 bottom-0 z-50 bg-orange-900 text-white shadow-lg",
+    "fixed top-0 left-0 bottom-0 z-50 app-sidebar bg-orange-900 text-white shadow-lg",
     "transition-[transform,width] duration-300 ease-in-out",
     "overflow-hidden",
     "w-[250px]",

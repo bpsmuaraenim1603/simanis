@@ -301,7 +301,7 @@ export default function Partners() {
   return (
     <div className="max-w-screen-xl mx-auto px-3 sm:px-6 md:px-8 py-4 space-y-4 font-Poppins">
       {/* Header */}
-      <div className="bg-orange-50 rounded-lg p-3 md:p-4 font-bold text-lg md:text-xl shadow-md">
+      <div className="page-title rounded-lg p-3 md:p-4 font-bold text-lg md:text-xl shadow-md">
         Surat Tugas Petugas
       </div>
 

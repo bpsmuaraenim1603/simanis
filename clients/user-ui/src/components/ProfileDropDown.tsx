@@ -1,23 +1,17 @@
 "use client";
+import ProfileInitials from "@/src/components/ProfileInitials";
+import {closeFieldSession} from "../utils/fieldSession";
 import {
   Dropdown,
   DropdownItem,
   DropdownMenu,
   DropdownTrigger,
 } from "@heroui/react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import useUser from "../hooks/useUser";
 import toast from "react-hot-toast";
 import Cookies from "js-cookie";
 import { signOut, useSession } from "next-auth/react";
-
-const initialsFrom = (name?: string) =>
-  name
-    ?.split(" ")
-    .map((s) => s[0])
-    .slice(0, 2)
-    .join("")
-    .toUpperCase() ?? "U";
 
 const ProfileDropDown = () => {
   const [signedIn, setSignedIn] = useState(false);
@@ -26,11 +20,6 @@ const ProfileDropDown = () => {
   const { data } = useSession();
 
   const displayUser = data?.user ?? user;
-  const avatarSrc = displayUser?.image || undefined;
-  const avatarInitials = useMemo(
-    () => initialsFrom(displayUser?.name),
-    [displayUser?.name]
-  );
 
   useEffect(() => {
     if (!loading) setSignedIn(!!user || !!data?.user);
@@ -39,11 +28,12 @@ const ProfileDropDown = () => {
 
   const handleLogOut = async () => {
     try {
-      if (data?.user) await signOut();
       Cookies.remove("access_token");
       Cookies.remove("refresh_token");
+      closeFieldSession();
+      if (data?.user) await signOut({redirect:false});
       toast.success("Logout Berhasil!");
-      window.location.href = "/";
+      window.location.replace("/");
     } catch {
       toast.error("Gagal logout. Coba lagi.");
     }
@@ -53,7 +43,7 @@ const ProfileDropDown = () => {
     try {
       const res = await fetch("/api/register", {
         method: "POST",
-        body: JSON.stringify({ name: u.name, email: u.email, image: u.image }),
+        body: JSON.stringify({ name: u.name, email: u.email }),
         headers: { "Content-Type": "application/json" },
       });
       await res.json();
@@ -82,12 +72,7 @@ const ProfileDropDown = () => {
             title="Profil"
             className="inline-flex items-center justify-center rounded-full focus:outline-none focus:ring-2 focus:ring-white/70"
           >
-            {!user?.image && <span className="phone-only phone-initials">{avatarInitials}</span>}
-            <img
-              src={user?.image ?? "/avatar.png"}
-              alt="avatar"
-              className={(user?.image?"":"phone-hide " )+"h-8 w-8 rounded-full object-cover"}
-            />
+            <ProfileInitials name={displayUser?.name} />
           </button>
         </DropdownTrigger>
 

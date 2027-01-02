@@ -37,15 +37,15 @@ const NavItems = ({ isMinimized = false }: { isMinimized?: boolean }) => {
     title: string; url: string; style?: string; hovertitle?: string; unhover?: boolean;
     dataprogress?: { title: string; url: string }[]; logo?: LucideIcon;
   }[] = [
-    { title: "Beranda", hovertitle: "Beranda", url: "/dashboard", style: "border-b-2 border-t-2 border-white py-2", logo: House },
-    ...(hasAnyRole(user, ["Superadmin", "Keuangan"]) ? [{ title: "Kontrol Pengguna", hovertitle: "Kontrol Pengguna", url: "/superadmin", logo: User, style: "border-b-2 border-white pb-2" }] : []),
-    ...(managesIndicators ? [{ title: "IKU dan IKI", hovertitle: "IKU dan IKI", url: "/indikator", logo: Target, style: "border-b-2 border-white pb-2" }] : []),
-    ...(hasAnyRole(user, ["Admin", "Superadmin", "Keuangan"]) || isChief ? [{ title: "Manajemen Tim", hovertitle: "Manajemen Tim", url: "/admin", logo: User, style: "border-b-2 border-white pb-2" }] : []),
-    ...(hasAnyRole(user, ["Supervisor", "Superadmin"]) ? [{ title: "Pengawas", hovertitle: "Pengawas", url: "/supervisor", logo: User, style: "border-b-2 border-white pb-2" }] : []),
-    ...(hasRole(user, "User") ? [{ title: "Petugas", hovertitle: "Petugas", url: "/user", logo: User, style: "border-b-2 border-white pb-2" }] : []),
+    { title: "Beranda", hovertitle: "Beranda", url: "/dashboard", style: "border-b border-white/10 py-2", logo: House },
+    ...(hasAnyRole(user, ["Superadmin", "Keuangan"]) ? [{ title: "Kontrol Pengguna", hovertitle: "Kontrol Pengguna", url: "/superadmin", logo: User, style: "border-b border-white/10 py-2" }] : []),
+    ...(managesIndicators ? [{ title: "IKU dan IKI", hovertitle: "IKU dan IKI", url: "/indikator", logo: Target, style: "border-b border-white/10 py-2" }] : []),
+    ...(hasAnyRole(user, ["Admin", "Superadmin", "Keuangan"]) || isChief ? [{ title: "Manajemen Tim", hovertitle: "Manajemen Tim", url: "/admin", logo: User, style: "border-b border-white/10 py-2" }] : []),
+    ...(hasAnyRole(user, ["Supervisor", "Superadmin"]) ? [{ title: "Pengawas", hovertitle: "Pengawas", url: "/supervisor", logo: User, style: "border-b border-white/10 py-2" }] : []),
+    ...(hasRole(user, "User") ? [{ title: "Petugas", hovertitle: "Petugas", url: "/user", logo: User, style: "border-b border-white/10 py-2" }] : []),
     { title: "KEGIATAN LAPANGAN", url: "#kegiatanlapangan", unhover: true },
     { title: "Progres", url: "/progress", hovertitle: "Progres", logo: ChartNoAxesCombined, dataprogress: dynamiSurveyProgress },
-    { title: "Kendala", url: "/issue", hovertitle: "Kendala", style: "border-b-2 border-white pb-2", logo: TriangleAlert,
+    { title: "Kendala", url: "/issue", hovertitle: "Kendala", style: "border-b border-white/10 py-2", logo: TriangleAlert,
       dataprogress: [{ title: "Pelaporan", url: "/issue/pelaporan" }, { title: "Feedback", url: "/issue/feedback" }], },
     { title: "ADMINISTRASI", url: "#administrasi", unhover: true },
     ... (hasAnyRole(user, ["Superadmin", "Admin", "Keuangan"]) ? [{ title: "BAST & SPK", url: "/bast-spk", hovertitle: "BAST & SPK", logo: FileText }] : []),
@@ -75,7 +75,7 @@ const NavItems = ({ isMinimized = false }: { isMinimized?: boolean }) => {
                     }
                   }}
                   ref={(el) => { buttonRefs.current[index] = el; }}
-                  className={`w-full text-left px-5 text-sm md:text-[15px] font-Poppins font-[500] flex items-center justify-between py-2 hover:font-semibold ${isActive && "bg-[#ffffff2a] font-bold"}`}
+                  className={`w-full text-left px-5 text-sm md:text-[15px] font-Poppins font-[500] flex items-center justify-between py-2 hover:font-semibold ${isActive && "nav-selected font-bold"}`}
                 >
                   {isMinimized ? (
                     <div className="items-center" title={item.hovertitle}>
@@ -97,7 +97,7 @@ const NavItems = ({ isMinimized = false }: { isMinimized?: boolean }) => {
                 <Link
                   href={item.url}
                   onClick={() => { setActiveSubItem(null); setOpenDropdown(null); }}
-                  className={`px-5 text-sm md:text-[15px] font-Poppins font-[500] block ${!item.unhover ? "hover:font-semibold py-2" : "font-bold cursor-default"} ${isActive && "bg-[#ffffff2a] font-bold"}`}
+                  className={`px-5 text-sm md:text-[15px] font-Poppins font-[500] block ${!item.unhover ? "hover:font-semibold py-2" : "font-bold cursor-default"} ${isActive && "nav-selected font-bold"}`}
                 >
                   {isMinimized ? (
                     <div className="items-center" title={item.hovertitle}>
@@ -143,7 +143,7 @@ const NavItems = ({ isMinimized = false }: { isMinimized?: boolean }) => {
           <AnimatePresence>
             <div
               onMouseLeave={() => setOpenDropdown(null)}
-              className="absolute bg-orange-800 p-2 w-[180px] ml-[65px] rounded-md shadow-lg z-50 hidden sm:block"
+              className="absolute bg-orange-900 p-2 w-[180px] ml-[65px] rounded-md shadow-lg z-50 hidden sm:block"
               style={{ top: dropdownPosition.top, left: dropdownPosition.left, position: "absolute" }}
             >
               <motion.div

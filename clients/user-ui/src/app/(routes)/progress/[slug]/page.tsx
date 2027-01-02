@@ -339,12 +339,12 @@ const ProgressTemplate = () => {
 
   return (
     <div className="max-w-screen-xl mx-auto px-3 sm:px-6 md:px-8 py-4 space-y-4 font-Poppins">
-      <div className="bg-orange-50 rounded-lg p-3 md:p-4 text-lg md:text-xl font-bold w-full shadow-md">
+      <div className="page-title rounded-lg p-3 md:p-4 text-lg md:text-xl font-bold w-full shadow-md">
         <h1>Progres {surveyData.surveyActivityBySlug.name}</h1>
       </div>
 
       {/* Pilihan sub survey */}
-      <div className="bg-orange-50 rounded-lg p-3 md:p-4 w-full shadow-md">
+      <div className="page-panel rounded-lg p-3 md:p-4 w-full shadow-md">
         <div>
           <p className="font-semibold text-base md:text-lg">
             Pilih Jenis Survei:
@@ -366,11 +366,8 @@ const ProgressTemplate = () => {
                     setSelectedCity("");
                     setQuery({ sub: subSurvey.slug });
                   }}
-                  className={`w-full p-2 rounded-md border font-semibold ${
-                    selectedSubSurvey === subSurvey.id
-                      ? "bg-orange-500 text-white"
-                      : "bg-slate-700 text-white hover:bg-orange-500"
-                  }`}
+                  aria-pressed={selectedSubSurvey === subSurvey.id}
+                  className="app-choice w-full p-2 rounded-lg border font-semibold"
                 >
                   <span className="block truncate">{subSurvey.name}</span>
                 </button>
@@ -384,7 +381,7 @@ const ProgressTemplate = () => {
       </div>
 
       {selectedSubSurvey && progress && (
-        <div className="bg-orange-50 rounded-lg p-3 md:p-4 w-full shadow-md space-y-4">
+        <div className="page-panel rounded-lg p-3 md:p-4 w-full shadow-md space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between mb-2 gap-2">
             <h1 className="text-lg md:text-xl font-bold">{selectedName}</h1>
             <button
@@ -398,7 +395,7 @@ const ProgressTemplate = () => {
 
           {/* Ringkasan atas */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div className="bg-slate-400 rounded-lg border w-full p-3 space-y-2 font-semibold">
+            <div className="bg-gray-50 rounded-lg border w-full p-3 space-y-2 font-semibold">
               <p>Periode</p>
               <p className="text-base md:text-xl">
                 {new Date(progress.startDate).toLocaleDateString("id-ID", {
@@ -415,7 +412,7 @@ const ProgressTemplate = () => {
               </p>
             </div>
 
-            <div className="bg-slate-400 rounded-lg border w-full p-3 space-y-2 font-semibold">
+            <div className="bg-gray-50 rounded-lg border w-full p-3 space-y-2 font-semibold">
               <p>
                 {progress.activityType === "Pencacahan"
                   ? "Target Pencacahan"
@@ -429,7 +426,7 @@ const ProgressTemplate = () => {
               </p>
             </div>
 
-            <div className="bg-slate-400 rounded-lg border w-full p-3 space-y-2 font-semibold">
+            <div className="bg-gray-50 rounded-lg border w-full p-3 space-y-2 font-semibold">
               <p>Wilayah (Kota/Kab.)</p>
               <HUComboBox
                 value={selectedCity || null}
@@ -502,8 +499,8 @@ const ProgressTemplate = () => {
           </div>
 
           {/* Tabel petugas */}
-          <div className="mt-2 bg-orange-50 rounded-lg">
-            <h2 className="text-base md:text-lg font-semibold mb-2 text-orange-600 border-b border-orange-200 pb-1">
+          <div className="mt-2 rounded-lg">
+            <h2 className="text-base md:text-lg font-semibold mb-2 section-label border-b border-orange-200 pb-1">
               Petugas Pendataan Lapangan
             </h2>
             <div className="overflow-x-auto">

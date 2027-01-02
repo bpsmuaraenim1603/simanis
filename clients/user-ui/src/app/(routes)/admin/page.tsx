@@ -1,11 +1,12 @@
 "use client";
+import Tabs from "@/src/components/Tabs";
 import { downloadActivityZip } from "@/src/utils/downloadActivityZip";
 
 import { categoryLabel } from "@/src/utils/roles";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { gql, useApolloClient, useMutation, useQuery } from "@apollo/client";
 import toast from "react-hot-toast";
-import * as XLSX from "xlsx";
+import AddStaff from "./BulkStaff";
 import styles from "@/src/utils/style";
 import HUSelect from "@/src/components/HUSelect";
 import HUComboBox from "@/src/components/HUCombobox";
@@ -386,7 +387,7 @@ export default function Admin() {
   const [updateUserProgress, { loading: updatingUserProgress }] =
     useMutation(UPDATE_USER_PROGRESS);
   const [deleteUserProgress] = useMutation(DELETE_USER_SURVEY_PROGRESS);
-  const [bulkImportExcel, { loading: uploadingExcel }] = useMutation(
+  const [bulkImportExcel] = useMutation(
     BULK_IMPORT_USERPROGRESS_EXCEL,
   );
 
@@ -549,7 +550,8 @@ export default function Admin() {
       const result=team?data?.deleteSurveyActivity:data?.deleteSubSurveyActivity;
       if(!result?.success) throw new Error(result?.message || "Penghapusan gagal.");
       toast.success(result.message);
-      if(team && selectedTimId===id) setSelectedTimId("");
+      if(team && selectedTimId===id){ setSelectedTimId(""); setSelectedKegiatanId(""); }
+      if(!team && selectedKegiatanId===id)setSelectedKegiatanId("");
       await (team?refetchTim():refetchKegiatan()).catch(()=>toast.error("Muat ulang daftar untuk melihat perubahan."));
     } catch(e:any) {
       toast.error(e.message || "Penghapusan gagal.",{duration:7000});
@@ -713,6 +715,7 @@ export default function Admin() {
     () => kegiatanList.find((k) => k.id === selectedKegiatanId) ?? null,
     [kegiatanList, selectedKegiatanId],
   );
+  const canAssign = !!selectedKegiatan && selectedKegiatan.surveyActivityId === selectedTimId && selectedKegiatan.status === "BERJALAN";
   const defaultUnitWorkPrice = Number(selectedKegiatan?.unitWorkPrice ?? 0);
   const filteredKegiatan = useMemo(() => {
     const q = kegiatanSearch.trim().toLowerCase();
@@ -1008,6 +1011,17 @@ export default function Admin() {
   );
   const [addPairHonorDokPengawas, setAddPairHonorDokPengawas] =
     useState<string>(String(defaultUnitWorkPrice));
+
+  useEffect(() => {
+    setAddPairOpen(false);
+    setAddPairPetugasId("");
+    setAddPairPengawasId("");
+    setAddPairDistrictId("");
+    setAddPairVillageId("");
+    setAddPairSampleCount(1);
+    setAddPairHonorTouchedPetugas(false);
+    setAddPairHonorTouchedPengawas(false);
+  }, [selectedKegiatanId]);
 
   async function handleAddPair() {
     if (!selectedKegiatanId) return toast.error("Pilih kegiatan dulu.");
@@ -1507,7 +1521,7 @@ export default function Admin() {
     }
   }
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const blockModalScrollRef = useRef<HTMLDivElement | null>(null);
   const [shouldScrollToBottom, setShouldScrollToBottom] = useState(false);
 
@@ -1529,173 +1543,7 @@ export default function Admin() {
     });
   }, [samples.length, blockModalOpen, shouldScrollToBottom]);
 
-  function pickUploadPetugasSheet(wb: any) {
-    const target = "UPLOAD_PETUGAS";
-    const sheetName = wb.SheetNames.includes(target)
-      ? target
-      : wb.SheetNames[0];
-    return { sheetName, ws: wb.Sheets[sheetName] };
-  }
-
-  async function handleUploadExcel(file: File) {
-    try {
-      const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf);
-      const { sheetName, ws } = pickUploadPetugasSheet(wb);
-      if (!ws) throw new Error(`Sheet tidak ditemukan: ${sheetName}`);
-      const rows = XLSX.utils.sheet_to_json<any>(ws, { defval: "" });
-
-      const errors: Array<{ row: number; message: string }> = [];
-      rows.forEach((r: any, i: number) => {
-        const rowNo = i + 2;
-        const petugasId = String(r["Id Petugas"] ?? "").trim();
-        const pengawasId = String(r["Id Pengawas"] ?? "").trim();
-        const honorPetugas = Number(r["Honor Petugas"]);
-        const honorPengawas = Number(r["Honor Pengawas"]);
-
-        if (petugasId) {
-          const u = users.find((x) => x.id === petugasId);
-          const lim = Number(u?.limit_bill ?? 0);
-          if (lim > 0 && honorPetugas > lim)
-            errors.push({
-              row: rowNo,
-              message: `Honor petugas (${honorPetugas.toLocaleString("id-ID")}) > limit_bill (${lim.toLocaleString("id-ID")})`,
-            });
-        }
-        if (pengawasId) {
-          const u = users.find((x) => x.id === pengawasId);
-          const lim = Number(u?.limit_bill ?? 0);
-          if (lim > 0 && honorPengawas > lim)
-            errors.push({
-              row: rowNo,
-              message: `Honor pengawas (${honorPengawas.toLocaleString("id-ID")}) > limit_bill (${lim.toLocaleString("id-ID")})`,
-            });
-        }
-      });
-
-      if (errors.length) {
-        console.error("Limit bill validation errors:", errors);
-        toast.error(
-          `Upload dibatalkan. Ada ${errors.length} baris melebihi limit_bill. (Detail ada di console)`,
-        );
-        return;
-      }
-
-      const res = await bulkImportExcel({ variables: { file } });
-      const r = res?.data?.bulkImportUserProgressExcel;
-      if (r?.errors?.length) {
-        toast.error(
-          `Upload selesai dengan ${r.errors.length} error. Cek baris yang ditolak.`,
-        );
-        console.error(r.errors);
-      } else {
-        toast.success("Upload selesai.");
-      }
-      await refetchUP();
-    } catch (e: any) {
-      toast.error(e?.message ?? "Gagal upload excel.");
-    }
-  }
-
-  function downloadTemplate() {
-    const subs: SubSurveyActivity[] = (kegiatanList ?? []) as any[];
-
-    const uploadSheetRows = [
-      {
-        "Nomor Petugas": 1,
-        "Id Kegiatan": "Copy dari MASTER_KEGIATAN",
-        "Id Petugas": "Copy dari MASTER_PENGGUNA",
-        "Id Pengawas": "Copy dari MASTER_PENGGUNA",
-        "Id Kecamatan": "Copy dari MASTER_KECAMATAN",
-        "Id Desa": "Copy dari MASTER_DESA",
-        "Nama Blok": "",
-        "Jumlah Sampel": "",
-        "Honor Petugas": "",
-        "Honor Pengawas": "",
-      },
-    ];
-
-    const masterUsers = users.map((u, i) => ({
-      No: i + 1,
-      "Nama Pengguna": u.name,
-      "Email Pengguna": u.email,
-      "Id Pengguna": u.id,
-      "Masukkan Daftar Nama Pengguna": "Sesuaikan dengan nama asli (proper)",
-      "Masukkan Daftar Nama Pengawas": "Sesuaikan dengan nama asli (proper)",
-      "Formula Ambil Id Pengguna": `=VLOOKUP(E${i + 2};$B:$D;3;FALSE)`,
-      "Formula Ambil Id Pengawas": `=VLOOKUP(F${i + 2};$B:$D;3;FALSE)`,
-    }));
-
-    const masterSubs = subs.map((s, i) => ({
-      No: i + 1,
-      "Nama Kegiatan": s.name,
-      "Tanggal Mulai": s.startDate ? new Date(s.startDate).toISOString() : "",
-      "Tanggal Selesai": s.endDate ? new Date(s.endDate).toISOString() : "",
-      "Target Sample": s.targetSample ?? "",
-      "Jenis Sample": s.sampleType ?? "",
-      "Jenis Kegiatan": s.activityType ?? "",
-      "Id Kegiatan": s.id,
-      "": "Ambil Id Kegiatan dari sini",
-    }));
-
-    const masterDistrict = districts.map((d, i) => ({
-      No: i + 1,
-      "Nama Kota": d.city,
-      "Nama Kecamatan": d.name,
-      "Id Kecamatan": d.id,
-    }));
-
-    const masterVillage = villages.map((v, i) => ({
-      No: i + 1,
-      "Id Kecamatan": v.districtId,
-      "Nama Desa": v.name,
-      "Id Desa": v.id,
-    }));
-
-    const sampleRows = [
-      {
-        "Nomor Petugas": "Isi sesuai Nomor Petugas pada sheet UPLOAD_PETUGAS",
-        NUS: "",
-        "Identitas Sampel": "",
-        "Status Cacah": "",
-        "Status Approval": "",
-        GeoLat: "",
-        GeoLng: "",
-      },
-    ];
-
-    const wb = XLSX.utils.book_new();
-    const wsUpload = XLSX.utils.json_to_sheet(uploadSheetRows);
-    const wsUsers = XLSX.utils.json_to_sheet(masterUsers);
-    const wsSubs = XLSX.utils.json_to_sheet(masterSubs);
-    const wsDistrict = XLSX.utils.json_to_sheet(masterDistrict);
-    const wsVillage = XLSX.utils.json_to_sheet(masterVillage);
-    const wsSamples = XLSX.utils.json_to_sheet(sampleRows);
-
-    XLSX.utils.book_append_sheet(wb, wsUpload, "UPLOAD_PETUGAS");
-    XLSX.utils.book_append_sheet(wb, wsSamples, "UPLOAD_SAMPEL");
-    XLSX.utils.book_append_sheet(wb, wsUsers, "MASTER_PENGGUNA");
-    XLSX.utils.book_append_sheet(wb, wsSubs, "MASTER_KEGIATAN");
-    XLSX.utils.book_append_sheet(wb, wsDistrict, "MASTER_KECAMATAN");
-    XLSX.utils.book_append_sheet(wb, wsVillage, "MASTER_DESA");
-
-    XLSX.writeFile(wb, `Template_Upload_Petugas.xlsx`);
-  }
-
-  // =========================
-  // UI
-  // =========================
   const activeTab = chiefOnly ? "kegiatan" : tab;
-  const tabBtn = (k: TabKey, label: string) => (
-    <button
-      type="button"
-      onClick={() => setTabPersist(k)}
-      className={`px-4 py-2 rounded-lg text-sm font-semibold ${activeTab === k ? "bg-blue-600 text-white" : "bg-gray-100 text-gray-800 hover:bg-gray-200"}`}
-    >
-      {label}
-    </button>
-  );
-
   return (
     <div className="max-w-screen-xl mx-auto px-3 sm:px-6 md:px-8 py-6 space-y-4 font-Poppins">
       {checkingDelete && <p role="status">Memeriksa data terkait…</p>}
@@ -1716,8 +1564,8 @@ export default function Admin() {
           {pendingDelete.blockers.length ? pendingDelete.blockers.map(reason=>
             <p className="mt-2 rounded-lg bg-amber-50 p-3 text-amber-900" key={reason}>{reason}</p>
           ) : <p className="rounded-lg bg-red-50 p-3 text-red-900">
-            {pendingDelete.team ? "Tim kosong ini akan dihapus permanen. Akun ketua tim tetap ada." :
-            "Kegiatan, penugasan, data terkait dan berkas surat tugas serta SPJ di SIMANIS akan dihapus permanen. Akun pengguna dan master IKI tetap ada."} Tindakan ini tidak dapat dibatalkan.
+            {pendingDelete.team ? "Tim, semua kegiatan selesai, IKI Ketua Tim, IKI Pegawai dan laporan triwulan terkait akan dihapus permanen. IKU dan akun pengguna tetap ada." :
+            "Kegiatan dan data terkait akan dihapus permanen. Akun pengguna dan master IKI tetap ada."} Termasuk penugasan, progres, berkas surat tugas, SPJ, foto satuan dan seluruh ZIP di SIMANIS. Simpan salinan penting ke Drive kantor terlebih dahulu. Tindakan ini tidak dapat dibatalkan.
           </p>}
           <div className="mt-4 flex justify-end gap-2">
             <button type="button" autoFocus disabled={savingDelete} className="rounded border px-3 py-2"
@@ -1729,14 +1577,18 @@ export default function Admin() {
         </>}
       </dialog>
 
-      <div className="bg-orange-50 rounded-lg p-3 md:p-4 font-bold text-lg md:text-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 shadow-md">
-        <span>Admin</span>
-        <div className="flex gap-2">
-          {!chiefOnly && tabBtn("tim", "Tim")}
-          {tabBtn("kegiatan", "Kegiatan")}
-          {!chiefOnly && tabBtn("petugas", "Petugas")}
-        </div>
+      <div className="page-title rounded-lg p-3 md:p-4 font-bold text-lg md:text-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 shadow-md">
+        <span>Manajemen Tim</span>
       </div>
+      <Tabs<TabKey>
+        tabs={chiefOnly ? [{key:"kegiatan",label:"Kegiatan"}] : [
+          { key: "tim", label: "Tim" },
+          { key: "kegiatan", label: "Kegiatan" },
+          { key: "petugas", label: "Petugas" },
+        ]}
+        value={activeTab}
+        onChange={setTabPersist}
+      />
 
       {/* ================= TIM ================= */}
       {activeTab === "tim" && (
@@ -1890,7 +1742,7 @@ export default function Admin() {
       {activeTab === "kegiatan" && (
         <div className="bg-white rounded-lg p-4 shadow-md space-y-3">
           <div className="py-4 space-y-2 w-full">
-            <div className="flex justify-between space-x-2 w-full">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full">
               <HUSelect
                 value={selectedTimId || null}
                 onValueChange={(v) => {
@@ -1931,10 +1783,10 @@ export default function Admin() {
                   <th className="py-2 px-3 sticky top-0 bg-gray-50 z-10 font-semibold text-gray-700">
                     Nama Kegiatan
                   </th>
-                  <th className="py-2 px-3 sticky top-0 bg-gray-50 z-10 font-semibold text-gray-700">IKU dan IKI Ketua Tim</th>
                   <th className="py-2 px-3 w-32 sticky top-0 bg-gray-50 z-10 font-semibold text-gray-700">
                     Status
                   </th>
+                  <th className="py-2 px-3 sticky top-0 bg-gray-50 z-10 font-semibold text-gray-700">IKU dan IKI Ketua Tim</th>
                   <th className="py-2 px-3 sticky top-0 bg-gray-50 z-10 font-semibold text-gray-700">
                     Foto pencacahan
                   </th>
@@ -1952,32 +1804,24 @@ export default function Admin() {
                     key={k.id}
                     className="text-left border-b hover:bg-gray-50"
                   >
-                    <td className="py-2 px-3">{k.name}</td>
-                    <td className="py-2 px-3 min-w-48 max-w-sm">
-                      <ActivityIndicator item={ikiList.find((i) => i.id === k.ikiId)} loading={ikiLoading} error={!!ikiError}/>
-                    </td>
+                    <td className="py-2 px-3 min-w-28 max-w-52 break-words whitespace-normal">{k.name}</td>
                     <td className="py-2 px-3">
                       {isKeuangan && !k.archivedCount ? (
-                        <IconButton
-                          title="Ubah Status"
+                        <button type="button" title="Ubah Status"
+                          aria-label={`Ubah status ${k.name} (${k.status ?? "BERJALAN"})`}
+                          className="activity-state" data-state={k.status ?? "BERJALAN"}
                           onClick={() => {
-                            setPickedStatus({
-                              id: k.id,
-                              status: k.status ?? "BERJALAN",
-                            });
+                            setPickedStatus({id: k.id, status: k.status ?? "BERJALAN"});
                             setStatusModalOpen(true);
-                          }}
-                          variant="neutral"
-                        >
-                          <span className="text-xs font-semibold">
-                            {k.status ?? "-"}
-                          </span>
-                        </IconButton>
+                          }}>
+                          {k.status ?? "BERJALAN"}
+                        </button>
                       ) : (
-                        <span className="rounded border px-2 py-1 text-xs">
-                          {k.status ?? "-"}
-                        </span>
+                        <span className="activity-state" data-state={k.status}>{k.status ?? "-"}</span>
                       )}
+                    </td>
+                    <td className="py-2 px-3 min-w-48 max-w-sm">
+                      <ActivityIndicator item={ikiList.find((i) => i.id === k.ikiId)} loading={ikiLoading} error={!!ikiError}/>
                     </td>
                     <td className="py-2 px-3">
                       <div className="min-w-32 text-xs space-y-1">
@@ -2493,54 +2337,39 @@ export default function Admin() {
           </div>
 
           <div className="flex flex-col md:flex-row gap-2 md:items-center md:justify-between">
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={downloadTemplate}
-                className="px-4 py-2 rounded bg-gray-800 text-white"
-              >
-                Download Template Excel
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".xlsx,.xls"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void handleUploadExcel(f);
-                  e.currentTarget.value = "";
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={uploadingExcel}
-                className="px-4 py-2 rounded bg-blue-600 text-white"
-              >
-                {uploadingExcel ? "Uploading..." : "Upload Excel"}
-              </button>
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => setExpandedPairs({})}
-                className="px-4 py-2 rounded bg-gray-200 text-gray-800"
+                title="Tutup semua daftar blok" className="px-3 py-2 rounded-lg bg-gray-200 text-gray-800 text-sm font-medium hover:bg-gray-300"
               >
-                Tutup Semua Dropdown
+                Ringkas
               </button>
             </div>
-            <div className="text-xs text-gray-500">
-              <button
-                type="button"
-                disabled={selectedKegiatanId === ""}
-                onClick={() => setAddPairOpen((v) => !v)}
-                className={`${styles.button} text-white w-full`}
-              >
-                Tambah Petugas
-              </button>
+            <div className="md:ml-auto">
+              {selectedKegiatan && canAssign ? (
+                <AddStaff
+                  key={selectedKegiatan.id}
+                  source={{ activity: selectedKegiatan, users, districts, villages }}
+                  onMethod={(manual) => setAddPairOpen(manual)}
+                  save={async (file) => {
+                    const res = await bulkImportExcel({ variables: { file } });
+                    const result = res.data?.bulkImportUserProgressExcel;
+                    if (!result) throw Error("Hasil unggahan tidak tersedia.");
+                    await refetchUP().catch(() => toast.error("Muat ulang daftar petugas."));
+                    return result;
+                  }}
+                />
+              ) : (
+                <button type="button" disabled className="rounded-full px-6 py-3 text-base font-semibold bg-gray-200 text-gray-800 w-full cursor-not-allowed">
+                  Tambah Petugas
+                </button>
+              )}
             </div>
           </div>
 
-          {addPairOpen && (
+          {!canAssign && <p className="text-sm text-gray-600">{selectedKegiatan?.status==="SELESAI"?"Kegiatan sudah selesai.":"Pilih tim dan kegiatan berjalan untuk menambahkan petugas."}</p>}
+          {canAssign && addPairOpen && (
             <div className="border rounded-lg p-3 bg-gray-50 space-y-2">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                 <HUComboBox

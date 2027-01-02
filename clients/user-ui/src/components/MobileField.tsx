@@ -1,4 +1,5 @@
 "use client";
+import { useFieldSync } from "../utils/useFieldSync";
 import { useEffect, useState, useRef } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
@@ -8,10 +9,10 @@ import {
   ClipboardCheck,
   CloudOff,
   Download,
-  Wifi,
-  WifiOff,
 } from "lucide-react";
 import { getRoles } from "@/src/utils/roles";
+import { useFieldDownload } from "../utils/fieldDownload";
+import { fieldSessionKey } from "../utils/fieldSession";
 import { pendingCount } from "@/src/utils/fieldVault";
 
 type InstallEvent = Event & {
@@ -58,19 +59,28 @@ export function MobileSetup() {
 export function MobileField({ user }: { user: any }) {
   const path = usePathname(),
     roles = getRoles(user);
-  const [online, setOnline] = useState(true),
-    [count, setCount] = useState<number>(),
+  const [count, setCount] = useState<number>(),
     [installed, setInstalled] = useState(true);
   const help = useRef<HTMLDialogElement>(null);
   const worker = roles.includes("User") || roles.includes("Superadmin");
   const review = roles.some((r) =>
     ["Supervisor", "Superadmin", "Admin"].includes(r),
   );
+  useFieldSync(user?.id);
+  useFieldDownload(worker || review || ["Supervisor", "User"].includes(user?.primaryRole) ? user?.id : undefined);
   useEffect(() => {
     const screen = matchMedia(mobile);
+    const sessionChanged = (e: StorageEvent) => {
+      if (
+        e.key === null ||
+        (e.key === fieldSessionKey &&
+          (!e.newValue || JSON.parse(e.newValue).owner !== user?.id))
+      )
+        window.location.replace("/");
+    };
+    window.addEventListener("storage", sessionChanged);
     const done = () => setInstalled(true);
     const update = () => {
-      setOnline(navigator.onLine);
       if (screen.matches && user?.id)
         pendingCount(user.id)
           .then(setCount)
@@ -83,11 +93,12 @@ export function MobileField({ user }: { user: any }) {
     update();
     window.addEventListener("simanis-installed", done);
     screen.addEventListener("change", update);
-    const events = ["online", "offline", "focus", "pageshow"];
+    const events = ["online", "offline", "focus", "pageshow", "field-count"];
     events.forEach((e) => window.addEventListener(e, update));
     return () => {
       events.forEach((e) => window.removeEventListener(e, update));
       screen.removeEventListener("change", update);
+      window.removeEventListener("storage", sessionChanged);
       window.removeEventListener("simanis-installed", done);
     };
   }, [user?.id, path]);
@@ -144,10 +155,6 @@ export function MobileField({ user }: { user: any }) {
           </button>
         )}
       </nav>
-      <div className="field-signal" role="status">
-        {online ? <Wifi size={15} /> : <WifiOff size={15} />}
-        {online ? "Online" : "Offline"}
-      </div>
       <dialog ref={help} className="install-help">
         <h2 className="text-lg font-bold">Pasang SIMANIS</h2>
         <p>
@@ -159,8 +166,8 @@ export function MobileField({ user }: { user: any }) {
           Layar Utama.
         </p>
         <p>
-          Buka dari ikon baru dan masuk saat online. Pilih Siapkan blok offline
-          pada setiap blok yang dibutuhkan.
+          Buka dari ikon baru dan masuk saat online. Blok aktif diunduh
+          otomatis. Periksa salinannya melalui tombol Lapangan.
         </p>
         <button
           type="button"

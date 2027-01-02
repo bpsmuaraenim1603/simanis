@@ -280,6 +280,11 @@ export class SurveyActivityResolver {
     return this.service.fieldPhoto(id,ctx.req.user.id);
   }
 
+  @Query(() => String)
+  myActiveFieldBlocks(@Args('after') after: string, @Context() ctx: any) {
+    return this.service.activeFieldBlocks(ctx.req.user.id, after);
+  }
+
   @Query(() => [UserProgressType])
   mySurveyAssignments(@Context() ctx:any) {
     return this.service.getUserProgressSurveyByUserId(ctx.req.user.id, true);
@@ -549,8 +554,8 @@ export class SurveyActivityResolver {
   @Query(() => DeletionPreview)
   @UseGuards(RolesGuard)
   @Roles(Role.Admin, Role.Superadmin, Role.Keuangan)
-  surveyTeamDeletionPreview(@Args('id') id: string) {
-    return this.service.teamDeletionPreview(id);
+  surveyTeamDeletionPreview(@Args('id') id: string, @Context() ctx: any) {
+    return this.service.teamDeletionPreview(id,ctx.req.user.id);
   }
 
   @Query(() => DeletionPreview)
@@ -564,8 +569,9 @@ export class SurveyActivityResolver {
   async deleteSurveyActivity(
     @Args('input') input: DeleteByIdInput,
     @Args('revision') revision: string,
+    @Context() ctx: any,
   ): Promise<DeleteResult> {
-    return this.service.deleteSurveyActivity(input, revision);
+    return this.service.deleteSurveyActivity(input, revision,ctx.req.user.id);
   }
 
   @Mutation(() => DeleteResult)
@@ -599,6 +605,8 @@ export class SurveyActivityResolver {
   }
 
   @Mutation(() => BulkUserProgressResult)
+  @UseGuards(RolesGuard)
+  @Roles(Role.Admin, Role.Superadmin, Role.Keuangan)
   async bulkImportUserProgressExcel(
     @Args({ name: 'file', type: () => GraphQLUpload }) file: FileUpload,
   ): Promise<BulkUserProgressResult> {

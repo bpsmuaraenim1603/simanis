@@ -93,18 +93,6 @@ function rows(owner: string, kind: string) {
     r.onsuccess = () => end(r.result);
   });
 }
-export const hasVault = async (owner: string) => !!(await read(owner + ":pin"));
-export const profiles = () =>
-  run<string[]>("readonly", (s, end) => {
-    const q = s.getAllKeys();
-    q.onsuccess = () =>
-      end(
-        q.result
-          .map(String)
-          .filter((x) => x.endsWith(":pin"))
-          .map((x) => x.slice(0, -4)),
-      );
-  });
 async function seal(v: Vault, kind: string, k: string, value: any) {
   const id = v.owner + ":" + kind + (k ? ":" + k : ""),
     iv = random(12);
@@ -133,14 +121,11 @@ async function open(v: Vault, r: Row, blob = false) {
     ? new File([bytes], "foto.jpg", { type: "image/jpeg" })
     : JSON.parse(new TextDecoder().decode(bytes));
 }
-export async function unlock(
+async function readLegacy(
   owner: string,
   pin: string,
-  create = false,
+  existing: Row,
 ): Promise<Vault> {
-  if (!owner || !crypto.subtle) throw Error("Gunakan HTTPS atau localhost.");
-  const existing = await read(owner + ":pin");
-  if (!existing && !create) throw Error("Akses offline belum disiapkan.");
   if (!/^\d{6,12}$/.test(pin)) throw Error("Gunakan PIN 6–12 angka.");
   const salt = existing?.salt ? new Uint8Array(existing.salt) : random(16);
   const base = await crypto.subtle.importKey(
@@ -158,30 +143,60 @@ export async function unlock(
     ["encrypt", "decrypt"],
   );
   const v = { owner, key };
-  if (existing) {
-    try {
-      await open(v, existing);
-    } catch {
-      throw Error("PIN salah atau data perangkat rusak.");
-    }
-  } else {
-    const row = await seal(v, "pin", "", "SIMANIS");
-    await run("readwrite", (s) => s.add({ ...row, salt }));
+  try {
+    await open(v, existing);
+  } catch {
+    throw Error("PIN lama tidak cocok atau salinan rusak.");
   }
   return v;
+}
+export class LegacyCopy extends Error {}
+export async function deviceVault(
+  owner: string,
+  oldPin?: string,
+): Promise<Vault> {
+  if (!owner || !crypto.subtle) throw Error("Gunakan HTTPS atau localhost.");
+  const id = owner + ":device";
+  const prior = (await read(id)) as (Row & { key: CryptoKey }) | undefined;
+  if (prior) return { owner, key: prior.key };
+  const old = await read(owner + ":pin");
+  if (old && !oldPin)
+    throw new LegacyCopy("Buka Ruang lapangan untuk memindahkan salinan lama.");
+  const key = old
+    ? (await readLegacy(owner, oldPin!, old)).key
+    : await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+        "encrypt",
+        "decrypt",
+      ]);
+  return run<Vault>("readwrite", (s, end) => {
+    const req = s.get(id);
+    req.onsuccess = () => {
+      if (req.result) return end({ owner, key: req.result.key });
+      s.add({ id, owner, kind: "device", key });
+      if (old) s.delete(owner + ":pin");
+      end({ owner, key });
+    };
+  });
 }
 export async function blocks(v: Vault): Promise<Block[]> {
   return Promise.all((await rows(v.owner, "block")).map((r) => open(v, r)));
 }
 export async function storeBlock(v: Vault, block: Block) {
   const row = await seal(v, "block", block.role + ":" + block.id, block);
-  await run("readwrite", (s) => s.put(row));
+  await run("readwrite", (s) => {
+    const prefix = v.owner + ":job:" + block.id + ":";
+    const pending = s.count(IDBKeyRange.bound(prefix, prefix + "\uffff"));
+    const profile = s.get(v.owner + ":device");
+    profile.onsuccess = () => {
+      if (profile.result && !pending.result) s.put(row);
+    };
+  });
 }
-export function pendingCount(owner:string){
- return run<number>("readonly",(s,end)=>{
- const count=s.index("items").count([owner,"job"]);
- count.onsuccess=()=>end(count.result);
- });
+export function pendingCount(owner: string) {
+  return run<number>("readonly", (s, end) => {
+    const count = s.index("items").count([owner, "job"]);
+    count.onsuccess = () => end(count.result);
+  });
 }
 export async function jobs(v: Vault): Promise<Job[]> {
   const items: Job[] = await Promise.all(
@@ -193,7 +208,7 @@ export async function enqueue(v: Vault, job: Job, file?: File) {
   const row = await seal(v, "job", job.id, job),
     photo = file ? await seal(v, "photo", job.id, file) : null;
   await run("readwrite", (s) => {
-    const profile = s.get(v.owner + ":pin");
+    const profile = s.get(v.owner + ":device");
     profile.onsuccess = () => {
       if (!profile.result) s.transaction.abort();
     };

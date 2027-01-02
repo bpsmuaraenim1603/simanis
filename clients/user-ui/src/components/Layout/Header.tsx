@@ -44,7 +44,7 @@ export const Header = () => {
     <>
       <header
         className={[
-          "fixed top-0 left-0 right-0 h-14 lg:h-[60px] bg-orange-500 z-40",
+          "fixed top-0 left-0 right-0 h-14 lg:h-[60px] app-top z-40",
           "pl-0",
           isSidebarMinimized ? "lg:pl-[60px]" : "lg:pl-[250px]",
         ].join(" ")}
@@ -55,7 +55,7 @@ export const Header = () => {
         >
           {/* Burger mobile */}
           <button
-            className="lg:hidden inline-flex items-center justify-center rounded-md w-9 h-9 bg-orange-600/70 hover:bg-orange-600 text-white"
+            className="lg:hidden inline-flex items-center justify-center rounded-md w-9 h-9 nav-tool text-white"
             onClick={handleBurger}
             aria-label="Buka menu"
             title="Menu"
@@ -64,6 +64,7 @@ export const Header = () => {
           </button>
 
           <div className="flex items-center gap-2 lg:gap-3 ml-auto">
+            {hasAnyRole(user,["User","Supervisor","Admin","Superadmin"])&&<a className="hidden md:inline-flex text-white font-semibold nav-tool px-3 py-2 rounded-lg" href="/lapangan">Ruang lapangan</a>}
             <ThemePicker />
             <NotificationBell />
             <ProfileDropDown />

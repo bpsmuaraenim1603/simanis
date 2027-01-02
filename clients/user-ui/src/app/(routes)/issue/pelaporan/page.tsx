@@ -187,7 +187,7 @@ export default function ContentIssueForm() {
 
   return (
     <div className="max-w-screen-xl mx-auto px-3 sm:px-6 md:px-8 py-4 font-Poppins">
-      <div className="bg-orange-50 rounded-lg p-3 md:p-4 shadow-md mb-4">
+      <div className="page-title rounded-lg p-3 md:p-4 shadow-md mb-4">
         <h1 className="text-lg md:text-xl font-bold">Laporan Kendala</h1>
         <p className="text-sm text-gray-600">
           Laporkan dan perbarui kendala terkait kegiatan survei.

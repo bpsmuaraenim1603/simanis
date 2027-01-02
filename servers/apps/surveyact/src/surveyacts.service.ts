@@ -1,4 +1,4 @@
-import { activityPlan, teamPlan, checkPlan } from './deletion-plan';
+import { deletionPlan, checkPlan } from './deletion-plan';
 import { checkSync, canReview, SyncRequest } from './field-sync';
 import { indicatorAccess, validateActivityIki } from './indicators';
 import {
@@ -67,7 +67,7 @@ import { createClient } from '@supabase/supabase-js';
 import { StorageService } from './storage.service';
 import * as XLSX from 'xlsx';
 import { Cron } from '@nestjs/schedule';
-import { deleteArchive, requestArchive, deleteOriginals, archiveState, processQueue, queuePhotos, downloadActivity, enforce, photoFields, lockPhotos, setPolicy, bucketName } from './activity-photos';
+import { purgeActivityPhotos, deleteArchive, requestArchive, deleteOriginals, archiveState, processQueue, queuePhotos, downloadActivity, enforce, photoFields, lockPhotos, setPolicy, bucketName } from './activity-photos';
 import PizZip from 'pizzip';
 import Docxtemplater from 'docxtemplater';
 import { renderMonthlyAttachment } from './monthly-attachment';
@@ -1225,6 +1225,53 @@ export class SurveyActivityService {
     ]);
 
     return { items, total, page: safePage, pageSize: safePageSize };
+  }
+
+  async activeFieldBlocks(actorId: string, after: string, now = Date.now()) {
+    if (!actorId) throw new ForbiddenException();
+    const actor = await this.prisma.user.findUniqueOrThrow({
+      where: { id: actorId }, select: { roles: true, primaryRole: true },
+    });
+    const review = [...actor.roles, actor.primaryRole].some(role =>
+      ['Admin', 'Superadmin', 'Supervisor'].includes(role));
+    // Calendar days in Muara Enim (WIB), independent of the VPS timezone.
+    const day = 86400000, offset = 7 * 3600000;
+    const start = Math.floor((now + offset) / day) * day - offset;
+    const limit = 10;
+    const rows = await this.prisma.userProgress.findMany({
+      where: {
+        ...(after ? { id: { gt: after } } : {}),
+        progressRole: 'PETUGAS',
+        OR: [{ userId: actorId }, ...(review ? [{ superVisorId: actorId }] : [])],
+        subSurveyActivity: {
+          status: 'BERJALAN', startDate: { lt: new Date(start + day) }, endDate: { gte: new Date(start) },
+        },
+      },
+      orderBy: { id: 'asc' }, take: limit + 1,
+      select: {
+        id: true, userId: true, superVisorId: true, blockCount: true,
+        district: { select: { name: true } }, village: { select: { name: true } },
+        subSurveyActivity: { select: {
+          id: true, name: true, startDate: true, endDate: true, activityType: true, status: true,
+          photos: { select: { policy: true, archivedAt: true, archiveDeleteStartedAt: true, archiveDeletedAt: true } },
+        } },
+        samples: { orderBy: { nus: 'asc' }, select: {
+          id: true, nus: true, identity: true, geoLat: true, geoLng: true,
+          cacahStatus: true, approvalStatus: true, photoPath: true, updatedAt: true,
+        } },
+      },
+    });
+    const items = rows.slice(0, limit).map(({ samples, subSurveyActivity, ...row }) => {
+      const { photos, ...activity } = subSurveyActivity!;
+      return {
+        ...row, subSurveyActivity: {
+          ...activity, photoPolicy: photos?.policy ?? 'OPSIONAL',
+          photosArchived: !!(photos?.archivedAt || photos?.archiveDeleteStartedAt || photos?.archiveDeletedAt),
+        },
+        samples: samples.map(sample => ({ ...sample, photoPath: !!sample.photoPath })),
+      };
+    });
+    return JSON.stringify({ owner: actorId, items, next: rows.length > limit ? items[limit - 1].id : null });
   }
 
   async supervisorActivities(actorId:string) {
@@ -2550,7 +2597,7 @@ export class SurveyActivityService {
 
     const usersBySubId = new Map<
       string,
-      Array<{ id: string; name?: string; email?: string }>
+      Array<{ id: string; name?: string; email?: string; primaryRole: string }>
     >();
     for (const item of userProgresses) {
       const subSurveyActivityId = item.subSurveyActivityId;
@@ -2565,6 +2612,7 @@ export class SurveyActivityService {
         id: user.id,
         name: user.name ?? '',
         email: user.email ?? '',
+        primaryRole: user.primaryRole,
       });
     }
 
@@ -2811,47 +2859,66 @@ export class SurveyActivityService {
     if (!exists) throw new NotFoundException('IssueComment not found');
   }
 
-  teamDeletionPreview(id: string) { return teamPlan(this.prisma, id); }
-
-  async activityDeletionPreview(id: string, actorId:string) {
-    return (await activityPlan(this.prisma,id,actorId)).plan;
+  async teamDeletionPreview(id:string, actorId:string) {
+    return (await deletionPlan(this.prisma,id,true,actorId)).plan;
   }
-
-  async deleteSurveyActivity({ id }: { id: string }, revision?:string) {
-    return this.prisma.$transaction(async tx=>{
-      await tx.$queryRaw`SELECT id FROM "SurveyActivity" WHERE id = ${id} FOR UPDATE`;
-      checkPlan(await teamPlan(tx,id), revision);
-      const deleted = await tx.surveyActivity.deleteMany({where:{id,SubSurveyActivity:{none:{}},indicators:{none:{}}}});
-      if(deleted.count!==1) throw new BadRequestException('Tim harus kosong dari kegiatan dan IKI.');
-      return {success:true,message:'Tim kosong berhasil dihapus.'};
-    },{timeout:20000});
+  async activityDeletionPreview(id:string,actorId:string){
+    return (await deletionPlan(this.prisma,id,false,actorId)).plan;
   }
-
-  async deleteSubSurveyActivity({ id }: { id: string }, actorId: string, revision?:string) {
+  deleteSurveyActivity({id}:{id:string},revision:string,actorId:string){
+    return this.deleteScope(id,true,actorId,revision);
+  }
+  deleteSubSurveyActivity({id}:{id:string},actorId:string,revision?:string){
+    return this.deleteScope(id,false,actorId,revision);
+  }
+  private async deleteScope(id:string,team:boolean,actorId:string,revision?:string){
+    if(!revision)throw new BadRequestException('Buka rincian penghapusan terlebih dahulu. Data belum dikonfirmasi.');
     return this.prisma.$transaction(async tx=>{
-      await tx.$queryRaw`SELECT id FROM "SubSurveyActivity" WHERE id = ${id} FOR UPDATE`;
-      await tx.$queryRaw`SELECT "activityId" FROM "ActivityPhotos" WHERE "activityId" = ${id} FOR UPDATE`;
-      await tx.$queryRaw`SELECT id FROM "UserProgress" WHERE "subSurveyActivityId" = ${id} FOR UPDATE`;
-      await tx.$queryRaw`SELECT s.id FROM "UserSample" s JOIN "UserProgress" p ON p.id=s."userProgressId" WHERE p."subSurveyActivityId"=${id} FOR UPDATE OF s`;
-      await tx.$queryRaw`SELECT id FROM "JobLetter" WHERE "subSurveyActivityId"=${id} FOR UPDATE`;
-      await tx.$queryRaw`SELECT id FROM "SubmitSPJ" WHERE "subSurveyActivityId"=${id} FOR UPDATE`;
-      const {plan,notificationWhere,letters,spjs}=await activityPlan(tx,id,actorId);
+      if(team){
+        await tx.$queryRaw`SELECT id FROM "SurveyActivity" WHERE id=${id} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM "Iki" WHERE "teamId"=${id} ORDER BY id FOR UPDATE`;
+        await tx.$queryRaw`SELECT e.id FROM "EmployeeIki" e JOIN "Iki" i ON i.id=e."ikiId" WHERE i."teamId"=${id} FOR UPDATE OF e`;
+        await tx.$queryRaw`SELECT r.quarter FROM "QuarterlyPerformance" r JOIN "Iki" i ON i.id=r."ikiId" WHERE i."teamId"=${id} FOR UPDATE OF r`;
+      }
+      const scope=team?Prisma.sql`"surveyActivityId"=${id}`:Prisma.sql`id=${id}`;
+      await tx.$queryRaw`SELECT id FROM "SubSurveyActivity" WHERE ${scope} ORDER BY id FOR UPDATE`;
+      const selected=Prisma.sql`SELECT id FROM "SubSurveyActivity" WHERE ${scope}`;
+      await tx.$queryRaw`SELECT "activityId" FROM "ActivityPhotos" WHERE "activityId" IN (${selected}) FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "UserProgress" WHERE "subSurveyActivityId" IN (${selected}) FOR UPDATE`;
+      await tx.$queryRaw`SELECT s.id FROM "UserSample" s JOIN "UserProgress" p ON p.id=s."userProgressId" WHERE p."subSurveyActivityId" IN (${selected}) FOR UPDATE OF s`;
+      await tx.$queryRaw`SELECT id FROM "JobLetter" WHERE "subSurveyActivityId" IN (${selected}) FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "SubmitSPJ" WHERE "subSurveyActivityId" IN (${selected}) FOR UPDATE`;
+      const {plan,notificationWhere,activityIds,ikiIds,files}=await deletionPlan(tx,id,team,actorId);
       checkPlan(plan,revision);
-      await this.snapshotBeforeLateEntry(tx,id);
-      const where={subSurveyActivityId:id};
-      await tx.notification.deleteMany({where:notificationWhere});
-      await tx.issueComment.deleteMany({where});
-      await tx.contentIssue.deleteMany({where});
-      await tx.jobLetter.deleteMany({where});
-      await tx.submitSPJ.deleteMany({where});
-      await tx.userProgress.deleteMany({where});
-      await tx.subSurveyActivity.delete({where:{id}});
-      // Storage is external. Only start after DB checks succeed and allow a retry after partial removal.
-      await this.storage.removeActivityDocuments(id,letters,spjs);
-      return {success:true,message:'Kegiatan dan data terkait berhasil dihapus.'};
-    },{timeout:60000});
+      if(activityIds.length){
+        await this.snapshotBeforeLateEntry(tx,activityIds);
+        const where={subSurveyActivityId:{in:activityIds}};
+        await tx.notification.deleteMany({where:notificationWhere});
+        await tx.issueComment.deleteMany({where});
+        await tx.contentIssue.deleteMany({where});
+        await tx.jobLetter.deleteMany({where});
+        await tx.submitSPJ.deleteMany({where});
+        await tx.userProgress.deleteMany({where});
+        const deleted=await tx.subSurveyActivity.deleteMany({where:{id:{in:activityIds},...(team?{surveyActivityId:id,status:'SELESAI' as const}:{})}});
+        if(deleted.count!==activityIds.length)throw new BadRequestException('Kegiatan berubah. Periksa kembali.');
+      }
+      if(team){
+        if(ikiIds.length){
+          const where={ikiId:{in:ikiIds}};
+          await tx.quarterlyPerformance.deleteMany({where});
+          await tx.employeeIki.deleteMany({where});
+          await tx.iki.deleteMany({where:{id:{in:ikiIds},teamId:id}});
+        }
+        const deleted=await tx.surveyActivity.deleteMany({where:{id,SubSurveyActivity:{none:{}},indicators:{none:{}}}});
+        if(deleted.count!==1)throw new BadRequestException('Tim berubah. Periksa kembali.');
+      }
+      for(const file of files){
+        await this.storage.removeActivityDocuments(file.id,file.letters,file.spjs);
+        await purgeActivityPhotos(supabase,file);
+      }
+      return {success:true,message:(team?'Tim':'Kegiatan')+' dan data terkait berhasil dihapus.'};
+    },{timeout:120000});
   }
-
 
   async deleteUserSurveyProgress({ id }: { id: string }) {
     const up = await this.prisma.userProgress.findUnique({ where: { id } });
@@ -2997,7 +3064,7 @@ export class SurveyActivityService {
       if (!s) return null;
 
       const n = Number(s);
-      if (!Number.isFinite(n) || n < 0) {
+      if (!Number.isSafeInteger(n) || n < 0) {
         throw new Error('Jumlah Sampel harus berupa angka >= 0.');
       }
 
@@ -3031,7 +3098,7 @@ export class SurveyActivityService {
 
     for (let i = 0; i < petugasRows.length; i++) {
       const r = petugasRows[i];
-      const rowIndex = i + 2;
+      const rowIndex = (r.__rowNum__ ?? (i+1)) + 1;
 
       try {
         const noPetugas = String(r['Nomor Petugas'] || '').trim();
@@ -3040,6 +3107,7 @@ export class SurveyActivityService {
         const superVisorId = String(r['Id Pengawas'] || '').trim() || null;
 
         if (!noPetugas) throw new Error('Nomor Petugas wajib.');
+        if(userId===superVisorId)throw new Error('Petugas dan pengawas harus berbeda.');
         if (!subSurveyActivityId) throw new Error('subSurveyActivityId wajib.');
         if (!userId) throw new Error('userId (petugas) wajib.');
 
@@ -3065,6 +3133,8 @@ export class SurveyActivityService {
           );
         }
 
+        if(![docsBillPetugas,docsBillPengawas].every(v=>/^\d+$/.test(v)&&Number.isSafeInteger(Number(v))))throw new Error('Honor harus berupa rupiah bulat dan tidak negatif.');
+        if(!superVisorId && Number(docsBillPengawas))throw new Error('Pengawas belum dipilih.');
         const samplesFromSheet = samplesByNoPetugas.get(noPetugas) ?? [];
         const samplesForThisPetugas: ImportedSample[] =
           samplesFromSheet.length > 0
@@ -3178,10 +3248,10 @@ export class SurveyActivityService {
                 villageId,
                 blockCount,
                 docsBill: docsBillPetugas,
-                totalAssigned: 0,
-                submitCount: 0,
-                approvedCount: 0,
-                rejectedCount: 0,
+                totalAssigned: samplesForThisPetugas.length,
+                submitCount: samplesForThisPetugas.filter(s=>s.cacahStatus==='Selesai').length,
+                approvedCount: samplesForThisPetugas.filter(s=>s.approvalStatus==='Disetujui').length,
+                rejectedCount: samplesForThisPetugas.filter(s=>s.approvalStatus==='Ditolak').length,
                 samples:
                   samplesForThisPetugas.length > 0
                     ? {

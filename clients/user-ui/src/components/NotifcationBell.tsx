@@ -156,7 +156,7 @@ export default function NotificationBell() {
         <button
           aria-label="Notifikasi"
           title="Notifikasi"
-          className="relative inline-flex items-center justify-center rounded-md w-9 h-9 bg-orange-600/70 hover:bg-orange-600 text-white focus:outline-non"
+          className="relative inline-flex items-center justify-center rounded-md w-9 h-9 nav-tool text-white focus:outline-non"
         >
           <Bell size={18} />
           {unread > 0 && (

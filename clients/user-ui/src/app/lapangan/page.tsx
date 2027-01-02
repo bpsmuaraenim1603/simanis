@@ -1,37 +1,36 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { gql, useApolloClient } from "@apollo/client";
+import { useFieldDownload } from "@/src/utils/fieldDownload";
+import { useFieldSync, WHO } from "@/src/utils/useFieldSync";
+import { useApolloClient } from "@apollo/client";
 import {
   Block,
   Job,
   Vault,
   blocks,
-  profiles,
-  unlock,
+  deviceVault,
+  LegacyCopy,
   jobs,
   enqueue,
   picture,
   settle,
   forget,
 } from "@/src/utils/fieldVault";
-import { send } from "@/src/utils/fieldApi";
+import {
+  fieldOwner,
+  rememberSession,
+  fieldSessionKey,
+  closeFieldSession,
+} from "@/src/utils/fieldSession";
+import { prepare } from "@/src/utils/fieldApi";
 import { compressSamplePhoto } from "@/src/utils/compressSamplePhoto";
 import { ensurePhotoIsToday } from "@/src/utils/fieldPhoto";
 import ThemePicker from "@/src/components/ThemePicker";
 import { action, control, useOnline } from "@/src/components/OfflinePanel";
 
-const WHO = gql`
-  query FieldIdentity {
-    getLoggedInUser {
-      user {
-        id
-      }
-    }
-  }
-`;
 const warn =
   "rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900";
-const card = "rounded-xl border bg-white p-4 space-y-3";
+const card = "page-panel p-4 space-y-3";
 const keyOf = (b: Block) => b.role + ":" + b.id;
 const message = (e: any) =>
   e?.name === "QuotaExceededError"
@@ -51,9 +50,8 @@ const itemOf = (job: Job) =>
 export default function FieldDesk() {
   const online = useOnline(),
     client = useApolloClient();
-  const [checking,setChecking]=useState(true);
-  const [accounts, setAccounts] = useState<string[]>([]),
-    [account, setAccount] = useState(""),
+  const [checking, setChecking] = useState(true);
+  const [legacy, setLegacy] = useState(""),
     [pin, setPin] = useState("");
   const [vault, setVault] = useState<Vault>(),
     [saved, setSaved] = useState<Block[]>([]),
@@ -62,13 +60,8 @@ export default function FieldDesk() {
     [draft, edit] = useState<any>(),
     [note, notify] = useState(""),
     [error, report] = useState("");
-  const [busy, wait] = useState(false),
-    [sending, setSending] = useState(false),
-    [latest, setLatest] = useState("");
-  const lock = useRef(false),
-    session = useRef<Vault | undefined>(undefined),
-    attempt = useRef(0),
-    timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [busy, wait] = useState(false);
+  const session = useRef<Vault | undefined>(undefined);
   const block = saved.find((b) => keyOf(b) === selected);
   const reload = useCallback(async (v: Vault) => {
     const [bb, jj] = await Promise.all([blocks(v), jobs(v)]);
@@ -77,40 +70,104 @@ export default function FieldDesk() {
       setQueue(jj);
     }
   }, []);
+  const downloadStatus = useFieldDownload(vault?.owner, vault, reload);
+  const {sending, latest, setLatest, flush} = useFieldSync(vault?.owner, vault, reload);
   useEffect(() => {
-    profiles()
-      .then((a) => {
-        setAccounts(a);
-        setAccount(a[0] ?? "");
-      })
-      .catch(() => report("Peramban tidak mengizinkan penyimpanan lokal.")).finally(()=>setChecking(false));
+    let active = true;
+    async function start() {
+      try {
+        let owner = await fieldOwner();
+        if (navigator.onLine) {
+          try {
+            const auth = await client.query({
+              query: WHO,
+              fetchPolicy: "no-cache",
+              context: { fetchOptions: { signal: AbortSignal.timeout(8000) } },
+            });
+            owner = auth.data?.getLoggedInUser?.user?.id || "";
+            if (!active) return;
+            if (owner) await rememberSession(owner);
+            else closeFieldSession();
+          } catch (e: any) {
+            if (
+              !e?.networkError ||
+              [401, 403].includes(e.networkError.statusCode)
+            ) {
+              owner = "";
+              closeFieldSession();
+            }
+          }
+        }
+        if (!owner)
+          throw Error(
+            "Masuk ke SIMANIS saat online untuk mengakses penugasan akun ini.",
+          );
+        let v: Vault;
+        try {
+          v = await deviceVault(owner);
+        } catch (e) {
+          if (e instanceof LegacyCopy) {
+            if (active) setLegacy(owner);
+            return;
+          }
+          throw e;
+        }
+        if (!active) return;
+        session.current = v;
+        await reload(v);
+        if (active) setVault(v);
+      } catch (e) {
+        if (active) report(message(e));
+      } finally {
+        if (active) setChecking(false);
+      }
+    }
     const leave = () => {
+      active = false;
       session.current = undefined;
-      clearTimeout(timer.current);
       setVault(undefined);
       setQueue([]);
       setSaved([]);
       edit(undefined);
       setPin("");
+      setLegacy("");
       select("");
       notify("");
       report("");
+      setLatest("");
     };
+    const changed = (e: StorageEvent) => {
+      if (e.key === fieldSessionKey || e.key === null) {
+        leave();
+        setChecking(false);
+        if (e.newValue) location.reload();
+        else report("Sesi berakhir. Masuk kembali ke SIMANIS.");
+      }
+    };
+    const restore = (e: PageTransitionEvent) => {
+      if (e.persisted) location.reload();
+    };
+    void start();
+    window.addEventListener("storage", changed);
     window.addEventListener("pagehide", leave);
+    window.addEventListener("pageshow", restore);
     return () => {
+      active = false;
       session.current = undefined;
-      clearTimeout(timer.current);
+      window.removeEventListener("storage", changed);
       window.removeEventListener("pagehide", leave);
+      window.removeEventListener("pageshow", restore);
     };
-  }, []);
-  async function enter() {
+  }, [client, reload]);
+  async function migrate() {
     wait(true);
     report("");
     try {
-      const v = await unlock(account, pin);
-      session.current = v;
-      await reload(v);
-      setVault(v);
+      if (!legacy || (await fieldOwner()) !== legacy)
+        throw Error("Masuk kembali dengan akun pemilik salinan.");
+      if (navigator.onLine) await prepare();
+      await deviceVault(legacy, pin);
+      location.reload();
     } catch (e) {
       report(message(e));
     } finally {
@@ -118,124 +175,6 @@ export default function FieldDesk() {
       setPin("");
     }
   }
-  const flush = useCallback(
-    async (v: Vault) => {
-      if (lock.current || !navigator.onLine || session.current !== v) return;
-      lock.current = true;
-      clearTimeout(timer.current);
-      setSending(true);
-      setLatest("");
-      let transient = false,
-        wrongAccount = false;
-      try {
-        const pending = (await jobs(v)).filter((j) => !j.error);
-        if (!pending.length) return;
-        const auth = await client.query({
-          query: WHO,
-          fetchPolicy: "no-cache",
-          context: { fetchOptions: { signal: AbortSignal.timeout(15000) } },
-        });
-        if (auth.data?.getLoggedInUser?.user?.id !== v.owner) {
-          wrongAccount = true;
-          setLatest(
-            "Masuk online dengan akun pemilik blok untuk mengirim antrean.",
-          );
-          return;
-        }
-        for (const job of pending) {
-          if (session.current !== v || !navigator.onLine) break;
-          const photo = await picture(v, job);
-          let result;
-          try {
-            result = await send(
-              client,
-              v.owner,
-              job.activityId,
-              job.expected,
-              job.input,
-              photo,
-            );
-          } catch (e: any) {
-            const reason = e?.graphQLErrors?.[0]?.message;
-            if (
-              !reason ||
-              /unauth|token|sesi|database|emaxconn|timeout|internal server|connection|ECONN/i.test(
-                reason,
-              )
-            )
-              throw e;
-            await settle(
-              v,
-              job,
-              /prisma|invocation|Unknown argument/i.test(reason)
-                ? "Data atau penugasan tidak lagi sesuai. Periksa saat online."
-                : reason.slice(0, 200),
-            );
-            if (session.current === v)
-              setQueue((rows) =>
-                rows.map((r) =>
-                  r.id === job.id ? { ...r, error: "Perlu diperiksa" } : r,
-                ),
-              );
-            continue;
-          }
-          await settle(v, job, null, {
-            ...result,
-            photoPath: !!result.photoPath,
-          });
-          if (session.current !== v) break;
-          setQueue((rows) =>
-            rows.filter((r) => r.id !== job.id || r.created !== job.created),
-          );
-          setSaved((rows) =>
-            rows.map((b) =>
-              b.role !== "Petugas" || b.id !== job.up
-                ? b
-                : {
-                    ...b,
-                    samples: b.samples
-                      .filter((s) => s.id !== result.id)
-                      .concat({ ...result, photoPath: !!result.photoPath })
-                      .sort((a, c) => Number(a.nus) - Number(c.nus)),
-                  },
-            ),
-          );
-          setLatest("Terkirim · Blok " + job.block + " · NUS " + job.nus);
-        }
-        attempt.current = 0;
-      } catch {
-        transient = true;
-        setLatest(
-          "Koneksi atau sesi belum siap. Antrean tetap tersimpan. Masuk kembali jika sesi berakhir.",
-        );
-      } finally {
-        lock.current = false;
-        setSending(false);
-        if (!wrongAccount && session.current === v && navigator.onLine) {
-          try {
-            const remaining = await jobs(v);
-            if (session.current !== v) return;
-            setQueue(remaining);
-            if (remaining.some((j) => !j.error)) {
-              const delay = transient
-                ? Math.min(300000, 10000 * 2 ** attempt.current++) +
-                  Math.random() * 2000
-                : 3000;
-              timer.current = setTimeout(() => void flush(v), delay);
-            }
-          } catch {
-            report(
-              "Antrean belum dapat diperiksa. Buka kembali Ruang lapangan.",
-            );
-          }
-        }
-      }
-    },
-    [client, reload],
-  );
-  useEffect(() => {
-    if (vault && online) void flush(vault);
-  }, [vault, online, flush]);
   async function save(b: Block, s: any, form: HTMLFormElement) {
     if (!vault || !writable(b)) return;
     const f = new FormData(form),
@@ -347,19 +286,23 @@ export default function FieldDesk() {
   };
   return (
     <div id="simanis-field-shell">
-      <header className="bg-orange-500 text-white p-4 flex items-center justify-between gap-2">
+      <header className="app-top text-white p-4 flex items-center justify-between gap-2">
         <h1 className="font-semibold">SIMANIS · Ruang lapangan</h1>
         <ThemePicker />
       </header>
       <main className="mx-auto max-w-2xl p-4 text-sm space-y-4">
         <div className="desk-status flex justify-between gap-2">
-          <strong>
-            {online ? "Jaringan terdeteksi" : "Offline · data perangkat"}
+          <strong className={online ? "text-green-700" : "text-amber-800"}>
+            {online ? "Online" : "Offline"}
           </strong>
-          {vault&&<a className="phone-only underline" href="#field-queue">{queue.length} antrean</a>}
+          {vault && (
+            <a className="phone-only underline" href="#field-queue">
+              {queue.length} antrean
+            </a>
+          )}
           {online && (
             <a href="/" className="text-blue-700 underline">
-              Kembali ke SIMANIS
+              Ke SIMANIS
             </a>
           )}
         </div>
@@ -368,49 +311,48 @@ export default function FieldDesk() {
             className={card}
             onSubmit={(e) => {
               e.preventDefault();
-              void enter();
+              if (legacy) void migrate();
             }}
           >
-            <h2 className="font-semibold text-lg">Buka penugasan tersimpan</h2>
-            {checking?<p>Memeriksa blok di perangkat…</p>:!accounts.length ? (
-              <p>
-                Belum ada blok di perangkat ini. Saat online, pilih Siapkan blok
-                offline di detail Petugas atau Pengawas.
-              </p>
-            ) : (
+            {checking ? (
+              <p role="status">Membuka penugasan…</p>
+            ) : legacy ? (
               <>
-                <label className="block">
-                  Akun lokal{" "}
-                  <select
+                <h2 className="font-semibold">Pindahkan salinan lama</h2>
+                <p>
+                  Masukkan PIN lama satu kali untuk mempertahankan blok dan
+                  antrean terenkripsi. Setelah itu ruang ini terbuka melalui
+                  sesi SIMANIS.
+                </p>
+                <label>
+                  PIN lama
+                  <input
                     className={control}
-                    value={account}
-                    onChange={(e) => setAccount(e.target.value)}
-                  >
-                    {accounts.map((id) => (
-                      <option key={id} value={id}>
-                        …{id.slice(-6)}
-                      </option>
-                    ))}
-                  </select>
+                    required
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={pin}
+                    onChange={(e) => setPin(e.target.value)}
+                  />
                 </label>
-                <input
-                  className={control}
-                  placeholder="PIN offline"
-                  type="password"
-                  autoComplete="off"
-                  inputMode="numeric"
-                  value={pin}
-                  onChange={(e) => setPin(e.target.value)}
-                />
                 <button className={action} disabled={busy}>
-                  Buka
+                  Pindahkan salinan
                 </button>
               </>
+            ) : (
+              <a className="underline" href="/">
+                Masuk ke SIMANIS
+              </a>
             )}
           </form>
         ) : (
           <>
-            <section id="field-queue" style={{scrollMarginTop:70}} className={card}>
+            <section
+              id="field-queue"
+              style={{ scrollMarginTop: 70 }}
+              className={card}
+            >
               <div className="flex flex-wrap items-center gap-2">
                 <strong className="mr-auto">
                   {queue.length} dalam antrean
@@ -422,18 +364,11 @@ export default function FieldDesk() {
                 >
                   {sending ? "Mengirim…" : "Kirim sekarang"}
                 </button>
-                <button
-                  className={control}
-                  disabled={busy || sending}
-                  onClick={() => window.location.reload()}
-                >
-                  Kunci
-                </button>
               </div>
               <p>
-                Biarkan halaman terbuka untuk mengirim otomatis saat jaringan
-                kembali. Jika ditutup, buka kembali dengan PIN. Gunakan akun
-                yang sama.
+                Antrean dikirim otomatis saat online. Jika aplikasi ditutup,
+                pengiriman bergantung pada dukungan perangkat. Buka kembali
+                SIMANIS dengan akun yang sama untuk melanjutkan.
               </p>
               {latest && (
                 <p role="status" className="font-semibold">
@@ -503,10 +438,14 @@ export default function FieldDesk() {
             {!block ? (
               <section className={card}>
                 <h2 className="font-semibold text-lg">Blok tersimpan</h2>
+                {online && <p role="status">{downloadStatus}</p>}
+                {!saved.length && (
+                  <p>Belum ada blok tersimpan untuk akun ini.</p>
+                )}
                 {saved.map((b) => (
                   <button
                     key={keyOf(b)}
-                    className="block w-full rounded-lg p-3 bg-blue-50 text-left"
+                    className="saved-task block w-full rounded-lg p-3 text-left"
                     onClick={() => select(keyOf(b))}
                   >
                     <strong>
@@ -519,8 +458,9 @@ export default function FieldDesk() {
                   </button>
                 ))}
                 <p>
-                  Siapkan ulang blok saat online untuk memperbarui penugasan.
-                  Foto lama dan peta tidak disalin.
+                  Saat online, blok aktif diunduh otomatis saat masuk atau membuka
+                  SIMANIS. Foto lama dan peta
+                  tidak disalin.
                 </p>
                 <button
                   className={control}
@@ -528,12 +468,15 @@ export default function FieldDesk() {
                   onClick={async () => {
                     if (
                       window.confirm(
-                        "Hapus PIN dan seluruh salinan lokal akun ini? Data server tetap ada.",
+                        "Hapus seluruh salinan lokal akun ini? Data server tetap ada.",
                       )
                     ) {
                       try {
                         await forget(vault);
-                        location.reload();
+                        session.current = undefined;
+                        setVault(undefined);
+                        setSaved([]);
+                        report("Salinan dihapus. Buka kembali SIMANIS saat online untuk mengunduh ulang.");
                       } catch {
                         report("Kirim seluruh antrean dahulu.");
                       }
@@ -729,7 +672,7 @@ export default function FieldDesk() {
                       <input type="checkbox" name="confirm" /> Koordinat sudah
                       benar
                     </label>
-                    <button className={action+" desk-submit"} disabled={busy}>
+                    <button className={action + " desk-submit"} disabled={busy}>
                       {busy ? "Menyimpan…" : "Simpan ke antrean"}
                     </button>
                   </form>

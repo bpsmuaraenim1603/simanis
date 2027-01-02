@@ -49,3 +49,7 @@ export const roleNames = Object.keys(roleInfo) as RoleName[];
 export function categoryLabel(role?: string | null) {
   return roleInfo[role as RoleName]?.category ?? (role || "Belum ditentukan");
 }
+
+export function landingPath(user: any) {
+  return hasRole(user, "User") ? "/user" : hasRole(user, "Supervisor") ? "/supervisor" : "/dashboard";
+}

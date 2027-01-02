@@ -189,8 +189,8 @@ test('tolak hapus dan pemindahan selama digunakan, izinkan hapus bila bebas', as
   await expect(
     resolver.saveIki(ctx, { ...item, id: 'iki', teamId: 'b' }),
   ).rejects.toThrow(/Pindahkan/);
-  await expect(service.deleteSurveyActivity({ id: 'a' })).rejects.toThrow(
-    /masih memiliki IKI/,
+  await expect(service.deleteSurveyActivity({ id: 'a' }, '', 'me')).rejects.toThrow(
+    /dikonfirmasi/,
   );
   expect(db.iki.delete).not.toHaveBeenCalled();
   expect(db.iku.delete).not.toHaveBeenCalled();

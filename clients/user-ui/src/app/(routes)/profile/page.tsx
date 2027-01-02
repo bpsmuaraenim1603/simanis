@@ -1,4 +1,5 @@
 "use client";
+import ProfileInitials from "@/src/components/ProfileInitials";
 
 import useUser from "@/src/hooks/useUser";
 import {
@@ -99,20 +100,14 @@ function Profile() {
   return (
     <div className="max-w-screen-xl mx-auto px-3 sm:px-6 md:px-8 py-4 space-y-4 font-Poppins">
       {/* Header */}
-      <div className="bg-orange-50 rounded-lg p-3 md:p-4 font-bold text-lg md:text-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 shadow-md">
+      <div className="page-title rounded-lg p-3 md:p-4 font-bold text-lg md:text-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 shadow-md">
         <span>Profil Diri</span>
       </div>
 
       {/* Card profil ringkas */}
-      <div className="bg-orange-50 rounded-lg p-4 shadow-md space-y-4">
+      <div className="page-panel rounded-lg p-4 shadow-md space-y-4">
         <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4">
-          <img
-            src={
-              data?.user ? (data.user.image as string) : (user?.image as string)
-            }
-            alt="Profile"
-            className="w-20 h-20 sm:w-16 sm:h-16 rounded-full object-cover"
-          />
+          <ProfileInitials large name={data?.user?.name ?? user?.name} />
           <div className="text-center sm:text-left">
             <h2 className="text-lg font-semibold truncate max-w-[80vw]">
               {data?.user ? data.user.name : user?.name}
@@ -152,7 +147,7 @@ function Profile() {
       </div>
 
       {/* Form update profil */}
-      <div className="bg-orange-50 rounded-lg p-4 shadow-md">
+      <div className="page-panel rounded-lg p-4 shadow-md">
         <div className="text-base md:text-lg font-bold mb-3">
           Perbarui profil diri
         </div>

@@ -417,6 +417,8 @@ model SystemSetting {
 }
 
 model Iku {
+  pkTarget Float?
+  unit String @default("Persen")
   id        String @id @default(uuid())
   year      Int
   code      String
@@ -431,6 +433,9 @@ model Iku {
 }
 
 model Iki {
+  reports QuarterlyPerformance[]
+  outcome String?
+  target Float @default(100)
   id       String @id @default(uuid())
   name     String
   ikuId    String
@@ -454,6 +459,8 @@ model ActivityIki {
 }
 
 model EmployeeIki {
+  outcome String?
+  target Float @default(100)
   id         String @id @default(uuid())
   name       String
   ikiId      String
@@ -463,4 +470,18 @@ model EmployeeIki {
 
   @@unique([ikiId, employeeId])
   @@index([employeeId])
+}
+
+
+model QuarterlyPerformance {
+  ikiId     String
+  quarter   Int
+  iki       Iki @relation(fields:[ikiId], references:[id], onDelete: Restrict)
+  target    Float
+  actual    Float?
+  details   Json
+  editor    String
+  revision  Int @default(1)
+  updatedAt DateTime @updatedAt
+  @@id([ikiId,quarter])
 }

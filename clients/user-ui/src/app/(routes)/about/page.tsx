@@ -4,8 +4,8 @@ const About = () => {
   return (
     <div className="min-h-screen bg-white text-gray-800 font-Poppins">
       <div className="max-w-screen-md mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <h1 className="text-2xl sm:text-3xl md:text-4xl font-bold mb-6">Tentang Kami</h1>
-        <div className="bg-orange-100 p-4 sm:p-6 rounded-lg leading-relaxed space-y-4">
+        <h1 className="page-title p-4 text-xl md:text-2xl font-bold mb-6">Tentang Kami</h1>
+        <div className="page-panel p-4 sm:p-6 rounded-lg leading-relaxed space-y-4">
           <p>
             Kami adalah tim pengembang aplikasi yang berfokus pada penyediaan solusi digital untuk
             kebutuhan statistik dan pemantauan data lapangan. Dengan semangat inovasi dan akurasi,

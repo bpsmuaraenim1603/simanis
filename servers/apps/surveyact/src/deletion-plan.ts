@@ -27,49 +27,58 @@ export function checkPlan(plan: ReturnType<typeof preview>, revision?: string) {
       'Data berubah atau belum dikonfirmasi. Buka kembali rincian penghapusan.',
     );
 }
-export async function teamPlan(db: DB, id: string) {
-  const team = await db.surveyActivity.findUnique({ where: { id } });
-  if (!team) throw new NotFoundException('Tim tidak ditemukan.');
-  const [iki, activities] = await Promise.all([
-    db.iki.count({ where: { teamId: id } }),
-    db.subSurveyActivity.count({ where: { surveyActivityId: id } }),
-  ]);
-  const blockers: string[] = [];
-  if (iki)
-    blockers.push(
-      'Tim masih memiliki IKI Ketua Tim. Kelola IKI terkait terlebih dahulu.',
-    );
-  if (activities)
-    blockers.push(
-      'Tim masih memiliki kegiatan. Pindahkan atau hapus kegiatan satu per satu terlebih dahulu.',
-    );
-  return preview(
-    team.name,
-    { Kegiatan: activities, 'IKI Ketua Tim': iki },
-    blockers,
-    team,
-  );
-}
-export async function activityPlan(db: DB, id: string, actorId: string) {
+export async function deletionPlan(
+  db: DB,
+  id: string,
+  team: boolean,
+  actorId: string,
+) {
   const access = await indicatorAccess(db, actorId, true);
-  const byId = { id: 'asc' } as const;
-  const a = await db.subSurveyActivity.findUnique({
-    where: { id },
+  const orderBy = { id: 'asc' } as const;
+  if (team) access.requireTeam(id);
+  const parent = team
+    ? await db.surveyActivity.findUnique({
+        where: { id },
+        include: {
+          indicators: {
+            orderBy,
+            include: {
+              employees: {
+                orderBy,
+                select: { id: true, name: true, employeeId: true },
+              },
+              reports: {
+                orderBy: { quarter: 'asc' },
+                select: { quarter: true, revision: true, updatedAt: true },
+              },
+            },
+          },
+        },
+      })
+    : null;
+  if (team && !parent) throw new NotFoundException('Tim tidak ditemukan.');
+  const activities = await db.subSurveyActivity.findMany({
+    where: team ? { surveyActivityId: id } : { id },
+    orderBy,
     include: {
       photos: true,
       indicatorLink: true,
       UserProgress: {
-        orderBy: byId,
+        orderBy,
         select: {
           id: true,
           userId: true,
           superVisorId: true,
           progressRole: true,
           lastUpdated: true,
+          samples: {
+            orderBy,
+            select: { id: true, photoPath: true, updatedAt: true },
+          },
         },
       },
       SuratTugas: {
-        orderBy: byId,
+        orderBy,
         select: {
           id: true,
           eviLetterPath: true,
@@ -77,79 +86,117 @@ export async function activityPlan(db: DB, id: string, actorId: string) {
           eviSTUrl: true,
         },
       },
-      SubmitSPJ: { orderBy: byId, select: { id: true, eviDocumentPath: true } },
-      IssueComment: { orderBy: byId, select: { id: true } },
-      ContentIssue: { orderBy: byId, select: { id: true } },
-      MonthlyAdminDocRecapItems: { orderBy: byId, select: { id: true } },
+      SubmitSPJ: { orderBy, select: { id: true, eviDocumentPath: true } },
+      IssueComment: { orderBy, select: { id: true } },
+      ContentIssue: { orderBy, select: { id: true } },
+      MonthlyAdminDocRecapItems: { orderBy, select: { id: true } },
     },
   });
-  if (!a) throw new NotFoundException('Kegiatan tidak ditemukan.');
-  access.requireTeam(a.surveyActivityId);
+  if (!team && !activities.length)
+    throw new NotFoundException('Kegiatan tidak ditemukan.');
+  for (const a of activities) access.requireTeam(a.surveyActivityId);
+  const blockers: string[] = [];
+  const active = activities.filter((a) => a.status !== 'SELESAI');
+  if (team && active.length)
+    blockers.push(
+      'Tim masih memiliki kegiatan berjalan: ' +
+        active.map((a) => a.name).join(', ') +
+        '. Selesaikan atau pindahkan kegiatan tersebut dahulu.',
+    );
+  for (const a of activities)
+    if (
+      a.photos?.nextAttempt &&
+      !a.photos.failed &&
+      a.photos.nextAttempt.getTime() > Date.now()
+    )
+      blockers.push(
+        a.name +
+          ': pengarsipan foto sedang berlangsung. Tunggu hingga selesai.',
+      );
   const ids = (rows: { id: string }[]) => rows.map((r) => r.id);
-  const where = { userProgress: { subSurveyActivityId: id } };
+  const list = activities.flatMap((a) => a.UserProgress);
+  const samples = list.flatMap((p) => p.samples);
+  const letters = activities.flatMap((a) => a.SuratTugas);
+  const spjs = activities.flatMap((a) => a.SubmitSPJ);
+  const comments = activities.flatMap((a) => a.IssueComment);
+  const issues = activities.flatMap((a) => a.ContentIssue);
   const notificationWhere: Prisma.NotificationWhereInput = {
     OR: [
-      { targetType: 'SUBSURVEY_ACTIVITY', targetId: id },
-      { targetType: 'USER_PROGRESS', targetId: { in: ids(a.UserProgress) } },
-      { targetType: 'JOB_LETTER', targetId: { in: ids(a.SuratTugas) } },
-      { targetType: 'SUBMIT_SPJ', targetId: { in: ids(a.SubmitSPJ) } },
-      { targetType: 'CONTENT_ISSUE', targetId: { in: ids(a.ContentIssue) } },
-      { targetType: 'ISSUE_COMMENT', targetId: { in: ids(a.IssueComment) } },
+      { targetType: 'SUBSURVEY_ACTIVITY', targetId: { in: ids(activities) } },
+      { targetType: 'USER_PROGRESS', targetId: { in: ids(list) } },
+      { targetType: 'JOB_LETTER', targetId: { in: ids(letters) } },
+      { targetType: 'SUBMIT_SPJ', targetId: { in: ids(spjs) } },
+      { targetType: 'CONTENT_ISSUE', targetId: { in: ids(issues) } },
+      { targetType: 'ISSUE_COMMENT', targetId: { in: ids(comments) } },
     ],
   };
-  const [samples, photos, notifications] = await Promise.all([
-    db.userSample.count({ where }),
-    db.userSample.count({ where: { ...where, photoPath: { not: null } } }),
-    db.notification.count({ where: notificationWhere }),
-  ]);
-  const originals = photos + (a.photos?.pending.length ?? 0);
-  const blockers: string[] = [];
-  if (originals && !a.photos?.archive)
-    blockers.push(
-      'Masih ada foto satuan. Selesaikan kegiatan dan arsipkan foto terlebih dahulu.',
-    );
-  if (a.photos?.archive)
-    blockers.push(
-      'Masih ada arsip ZIP. Pastikan salinannya lengkap di Drive kantor, hapus foto satuan yang tersisa, lalu selesaikan penghapusan ZIP.',
-    );
-  if (a.photos?.nextAttempt)
-    blockers.push(
-      'Pengarsipan masih dalam antrean atau sedang berlangsung. Tunggu hingga selesai.',
-    );
   const supervisors = new Set<string>(),
     staff = new Set<string>();
-  for (const p of a.UserProgress) {
+  for (const p of list) {
     (p.progressRole === 'PENGAWAS' ? supervisors : staff).add(p.userId);
     if (p.superVisorId) supervisors.add(p.superVisorId);
   }
+  const files = activities.map((a) => ({
+    id: a.id,
+    letters: a.SuratTugas.flatMap((l) => [
+      l.eviLetterPath,
+      l.eviFieldUrl,
+      l.eviSTUrl,
+    ]),
+    spjs: a.SubmitSPJ.map((s) => s.eviDocumentPath),
+    originals: [
+      ...new Set([
+        ...(a.photos?.pending ?? []),
+        ...a.UserProgress.flatMap((p) =>
+          p.samples.flatMap((s) => (s.photoPath ? [s.photoPath] : [])),
+        ),
+      ]),
+    ],
+    archive: a.photos?.archive,
+    checkArchive: !!(
+      a.photos?.archive ||
+      a.photos?.failed ||
+      a.photos?.nextAttempt
+    ),
+  }));
+  const indicators = parent?.indicators ?? [];
+  const counts: Record<string, number> = {};
+  if (team)
+    Object.assign(counts, {
+      'Kegiatan selesai': activities.length - active.length,
+      'Kegiatan berjalan': active.length,
+      'IKI Ketua Tim': indicators.length,
+      'IKI Pegawai': indicators.flatMap((i) => i.employees).length,
+      'Laporan triwulan': indicators.flatMap((i) => i.reports).length,
+    });
   const plan = preview(
-    a.name,
+    parent?.name ?? activities[0].name,
     {
+      ...counts,
       Pengawas: supervisors.size,
       Petugas: staff.size,
-      'Catatan progres': a.UserProgress.length,
-      Sampel: samples,
-      'Foto satuan': originals,
-      'Arsip ZIP': Number(!!a.photos?.archive),
-      'Surat tugas': a.SuratTugas.length,
-      'Pengajuan SPJ': a.SubmitSPJ.length,
-      Permasalahan: a.ContentIssue.length,
-      Komentar: a.IssueComment.length,
-      'Detail rekap bulanan': a.MonthlyAdminDocRecapItems.length,
-      'Kaitan IKI': Number(!!a.indicatorLink),
-      Notifikasi: notifications,
+      'Catatan progres': list.length,
+      Sampel: samples.length,
+      'Foto satuan': files.reduce((n, f) => n + f.originals.length, 0),
+      'Arsip ZIP': files.filter((f) => f.archive).length,
+      'Surat tugas': letters.length,
+      'Pengajuan SPJ': spjs.length,
+      Permasalahan: issues.length,
+      Komentar: comments.length,
+      'Detail rekap bulanan': activities.flatMap(
+        (a) => a.MonthlyAdminDocRecapItems,
+      ).length,
+      'Kaitan IKI': activities.filter((a) => a.indicatorLink).length,
+      Notifikasi: await db.notification.count({ where: notificationWhere }),
     },
     blockers,
-    a,
+    [parent, activities],
   );
   return {
     plan,
     notificationWhere,
-    letters: a.SuratTugas.flatMap((r) => [
-      r.eviLetterPath,
-      r.eviFieldUrl,
-      r.eviSTUrl,
-    ]),
-    spjs: a.SubmitSPJ.map((r) => r.eviDocumentPath),
+    files,
+    activityIds: ids(activities),
+    ikiIds: ids(indicators),
   };
 }

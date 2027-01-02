@@ -1,3 +1,4 @@
+import { syncMutation } from "./fieldQueue";
 import { gql, ApolloClient } from "@apollo/client";
 import { GET_USER_PROGRESS_BY_ID } from "@/src/graphql/actions/find-userprogress-byid.action";
 import { useQuery } from "@apollo/client";
@@ -34,45 +35,7 @@ export function useFieldPhoto(sample: any, visible: boolean, online: boolean) {
     ? null
     : data?.surveyFieldPhoto;
 }
-export const SYNC = gql`
-  mutation SyncSurveySample(
-    $input: PatchUserSamplesDTO!
-    $owner: String!
-    $activityId: String!
-    $review: Boolean!
-    $expected: String!
-    $photo: Upload
-  ) {
-    syncSurveySample(
-      input: $input
-      owner: $owner
-      activityId: $activityId
-      review: $review
-      expected: $expected
-      photo: $photo
-    ) {
-      id
-      totalAssigned
-      submitCount
-      approvedCount
-      rejectedCount
-      lastUpdated
-      samples {
-        id
-        nus
-        identity
-        cacahStatus
-        approvalStatus
-        geoLat
-        geoLng
-        geoCapturedAt
-        photoPath
-        photoCapturedAt
-        updatedAt
-      }
-    }
-  }
-`;
+export const SYNC = gql(syncMutation);
 export async function send(
   client: ApolloClient<any>,
   owner: string,

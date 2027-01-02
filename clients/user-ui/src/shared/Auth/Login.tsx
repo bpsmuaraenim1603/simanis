@@ -8,7 +8,8 @@ import toast from "react-hot-toast";
 import { useMutation } from "@apollo/client";
 import { LOGIN_USER } from "@/src/graphql/actions/login.action";
 import Cookies from "js-cookie";
-import { hasRole } from "@/src/utils/roles";
+import { rememberSession } from "@/src/utils/fieldSession";
+import { landingPath } from "@/src/utils/roles";
 
 const formSchema = z.object({
   email: z.string().email({ message: "Email tidak valid" }),
@@ -58,15 +59,10 @@ const Login = ({ setActiveState }: { setActiveState: (e: string) => void }) => {
       Cookies.set("refresh_token", login.refreshToken, cookieOpts);
       Cookies.set("access_token", login.accessToken, cookieOpts);
 
+      await rememberSession(login.user.id).catch(() => {});
       toast.success("Login berhasil!");
 
-      if (hasRole(login.user, "User")) {
-        window.location.href = "/user";
-      } else if (hasRole(login.user, "Supervisor")) {
-        window.location.href = "/supervisor";
-      } else {
-        window.location.href = "/dashboard";
-      }
+      window.location.replace(landingPath(login.user));
     } catch (err: any) {
       const message =
         err?.graphQLErrors?.[0]?.message ||
@@ -79,13 +75,17 @@ const Login = ({ setActiveState }: { setActiveState: (e: string) => void }) => {
 
   return (
     <div className="py-2 px-4 space-y-5">
-      <h1 className={`${styles.title}`}>Silahkan Login!!</h1>
+      <h1 className={`${styles.title}`}>Masuk ke SIMANIS</h1>
       <form onSubmit={handleSubmit(onSubmit)}>
-        <label className="text-[16px] font-Poppins">Masukkan emailmu</label>
+        <label htmlFor="email" className="text-[16px] font-Poppins">
+          Email
+        </label>
         <input
           {...register("email")}
+          id="email"
+          autoComplete="username"
           type="email"
-          placeholder="muaraenim@gmail.com"
+          placeholder="nama@contoh.id"
           className={`${styles.input} shadow-sm`}
         />
         {errors.email && (
@@ -95,12 +95,14 @@ const Login = ({ setActiveState }: { setActiveState: (e: string) => void }) => {
         )}
         <div className="w-full mt-5 relative mb-1">
           <label htmlFor="password" className="text-[16px] font-Poppins">
-            Masukkan passwordmu
+            Kata sandi
           </label>
           <input
             {...register("password")}
+            id="password"
+            autoComplete="current-password"
             type={!show ? "password" : "text"}
-            placeholder="qwerty12345"
+            placeholder="Masukkan kata sandi"
             className={`${styles.input} shadow-sm`}
           />
           {errors.password && (
@@ -108,22 +110,24 @@ const Login = ({ setActiveState }: { setActiveState: (e: string) => void }) => {
               {`${errors.password.message}`}
             </span>
           )}
-          {!show ? (
-            <AiOutlineEyeInvisible
-              className="absolute bottom-3 right-2 z-1 cursor-pointer"
-              size={20}
-              onClick={() => setShow(true)}
-            />
-          ) : (
-            <AiOutlineEye
-              className="absolute bottom-3 right-2 z-1 cursor-pointer"
-              size={20}
-              onClick={() => setShow(false)}
-            />
-          )}
+          <button
+            type="button"
+            className="absolute right-0 top-9 p-3"
+            aria-label={
+              show ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"
+            }
+            onClick={() => setShow(!show)}
+          >
+            {show ? (
+              <AiOutlineEye size={20} />
+            ) : (
+              <AiOutlineEyeInvisible size={20} />
+            )}
+          </button>
         </div>
         <div className="w-full mt-5">
-          <button type="button"
+          <button
+            type="button"
             onClick={() => setActiveState("ForgotPassword")}
             className={
               "text-[16px] font-Poppins text-xs text-blue-700 block w-full text-right cursor-pointer"
@@ -133,7 +137,7 @@ const Login = ({ setActiveState }: { setActiveState: (e: string) => void }) => {
           </button>
           <input
             type="submit"
-            value="Login"
+            value={loading ? "Memeriksa…" : "Masuk"}
             disabled={isSubmitting || loading}
             className={`${styles.button} my-2 text-white`}
           />

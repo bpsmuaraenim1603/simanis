@@ -846,3 +846,33 @@ export async function processQueue(db: PrismaClient, sb: SupabaseClient) {
     }
   }
 }
+
+// Delete only objects belonging to this activity. Retry safely if a prior
+// storage request succeeded but the database transaction was rolled back.
+export async function purgeActivityPhotos(sb:SupabaseClient, file:{id:string; originals:string[];archive?:string|null;checkArchive:boolean}){
+ const {id,originals,archive,checkArchive}=file;
+ if(!originals.length&&!checkArchive)return;
+ if(!/^[\w-]+$/.test(id)||originals.some(k=>!k.startsWith('samples/'+id+'/')||!/^samples\/[\w-]+\/[\w-]+\/[\w-]+\/[\w-]+\.(jpg|jpeg|png)$/i.test(k)))throw new BadRequestException('Lokasi foto tidak sesuai kegiatan.');
+ const bucket=sb.storage.from(bucketName());
+ const key=archive||'activities/'+id+'/foto.zip';
+ const objects=checkArchive?await archiveObjects(bucket,id,key):[];
+ const remove=async(paths:string[])=>{
+ for(let i=0;i<paths.length;i+=100){
+ const batch=paths.slice(i,i+100);
+ const {data,error}=await bucket.remove(batch);
+ if(error)throw new Error('Storage gagal');
+ const removed=new Set(data?.map(r=>r.name));
+ for(const path of batch)if(!removed.has(path)){
+ const split=path.lastIndexOf('/');
+ const result=await bucket.list(path.slice(0,split),{search:path.slice(split+1),limit:1});
+ if(result.error||!result.data||result.data.length)throw new Error('Berkas masih ada');
+ }
+ }
+ };
+ try{
+ await remove(originals);
+ await remove(objects.filter(k=>k!==key));
+ if(objects.includes(key))await remove([key]);
+ if(checkArchive&&(await archiveObjects(bucket,id,key)).length)throw new Error('Arsip masih ada');
+ }catch{throw new BadRequestException('Pembersihan foto atau ZIP terhenti. Sebagian berkas mungkin sudah terhapus. Periksa penyimpanan dan ulangi penghapusan.')}
+}

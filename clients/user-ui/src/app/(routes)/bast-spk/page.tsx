@@ -315,7 +315,7 @@ export default function BastSpkPage() {
 
   return (
     <fieldset disabled={genLoading} className="min-w-0 p-6 space-y-6">
-      <div>
+      <div className="page-title p-4">
         <h1 className="text-2xl font-bold">BAST & SPK</h1>
         <p className="text-gray-600 mt-1">
           Preview kegiatan bulanan petugas. SPK dan BAST dapat berisi kegiatan

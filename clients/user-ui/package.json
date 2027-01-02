@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "gen-env": "node generate-env.js",
-    "dev": "npm run gen-env && next dev",
+    "dev": "npm run gen-env && node build-field.cjs --dev && next dev",
+    "prebuild": "node build-field.cjs",
     "build": "next build",
     "start": "next start",
     "lint": "next lint"

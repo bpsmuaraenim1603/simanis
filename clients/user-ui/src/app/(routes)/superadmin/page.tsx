@@ -1,4 +1,5 @@
 "use client";
+import Tabs from "@/src/components/Tabs";
 
 import React, {
   useMemo,
@@ -27,38 +28,6 @@ import { GET_DAILY_SIGNUP_CODE } from "@/src/graphql/actions/get-daily-signup-co
 import { ROTATE_DAILY_SIGNUP_CODE } from "@/src/graphql/actions/rotate-daily-signup-code.action";
 import { getRoles, roleInfo, roleNames, categoryLabel } from "@/src/utils/roles";
 import { Search } from "lucide-react";
-
-function Tabs<T extends string>({
-  tabs,
-  value,
-  onChange,
-}: {
-  tabs: { key: T; label: string }[];
-  value: T;
-  onChange: (k: T) => void;
-}) {
-  return (
-    <div className="flex flex-wrap gap-2 border-b border-gray-200">
-      {tabs.map((t) => {
-        const active = value === t.key;
-        return (
-          <button
-            key={t.key}
-            onClick={() => onChange(t.key)}
-            className={[
-              "px-4 py-2 text-sm font-medium rounded-t-lg",
-              active
-                ? "bg-white border-x border-t border-gray-200 -mb-px"
-                : "text-gray-600 hover:text-gray-900",
-            ].join(" ")}
-          >
-            {t.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
 
 const getPrimaryRoleValue = (item: any) =>
   String(
@@ -2040,7 +2009,7 @@ export default function SuperAdminManagePage() {
   return (
     <div className="max-w-screen-xl mx-auto px-3 sm:px-6 md:px-8 py-4 font-Poppins">
       {/* Header */}
-      <div className="bg-orange-50 rounded-lg p-3 md:p-4 font-bold text-lg md:text-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 shadow-md mb-4">
+      <div className="page-title rounded-lg p-3 md:p-4 font-bold text-lg md:text-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 shadow-md mb-4">
         <span>Panel Kontrol Pengguna</span>
         <div className="flex flex-col gap-2">
           {canViewSignupCode && (
@@ -2494,7 +2463,7 @@ export default function SuperAdminManagePage() {
                 <div className="text-gray-600">
                   Menampilkan {users.length} dari {totalUsers} pengguna
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:flex-wrap">
                   <button
                     type="button"
                     disabled={usersPage <= 1}
@@ -2503,7 +2472,7 @@ export default function SuperAdminManagePage() {
                   >
                     Sebelumnya
                   </button>
-                  <div className="min-w-[110px] text-center">
+                  <div className="order-first col-span-2 text-center sm:order-none sm:min-w-[110px]">
                     Halaman {usersPage} / {totalPages}
                   </div>
                   <button

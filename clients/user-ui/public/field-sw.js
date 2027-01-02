@@ -1,3 +1,4 @@
+importScripts("/field-queue.js");
 // Only the public offline shell and its immutable assets. Never cache API responses.
 const PREFIX = "simanis-lapangan-";
 const INDEX = "simanis-active";

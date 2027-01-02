@@ -41,9 +41,9 @@ export default function UpdateActivityStatusModal({
       <div className="w-full max-w-md rounded-xl bg-white p-4 shadow">
         <div className="mb-3 text-lg font-semibold">Ubah Status Kegiatan</div>
 
-        <label className="mb-2 block text-sm">Status</label>
+        <label htmlFor="activity-state" className="mb-2 block text-sm">Status</label>
         <select
-          className="w-full rounded border p-2 bg-white"
+          id="activity-state" data-state={status} className="activity-state w-full rounded border p-2 bg-white"
           value={status}
           onChange={(e) => setStatus(e.target.value)}
         >

@@ -8,21 +8,6 @@
   .phone-hide {
     display: none;
   }
-  .phone-initials {
-    display: grid;
-    place-items: center;
-    width: 34px;
-    height: 34px;
-    border-radius: 50%;
-    background: white;
-    color: #923405;
-    font-weight: 700;
-    font-size: 13px;
-  }
-  body:has(.field-edit, .field-review, [aria-label="Tutup sidebar"].fixed)
-    .phone-initials {
-    display: grid;
-  }
   .field-page input[type="password"] {
     width: 100%;
   }
@@ -53,7 +38,6 @@
   }
 
   .field-dock,
-  .field-signal,
   .install-help,
   .desk-status,
   .sample-grid,
@@ -88,8 +72,8 @@
   }
   .field-dock [aria-current],
   .field-dock :is(button, a):active {
-    background: rgb(var(--ui-infoBg));
-    color: rgb(var(--ui-info));
+    background: rgb(var(--ui-accent-soft));
+    color: rgb(var(--ui-accent-ink));
   }
   .field-dock b {
     position: absolute;
@@ -99,19 +83,6 @@
     color: white;
     border-radius: 12px;
     padding: 0 5px;
-  }
-  .field-signal {
-    position: fixed;
-    top: 14px;
-    left: 60px;
-    z-index: 41;
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 12px;
-    padding: 5px 9px;
-    font-weight: 600;
-    border-radius: 18px;
   }
   .install-help {
     padding: 20px;

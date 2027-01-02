@@ -1,353 +1,761 @@
 "use client";
-import React, { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@apollo/client";
-import { GET_REAL_ALL_SUB_SURVEY_PROGRESS } from "@/src/graphql/actions/get-allsubsurveyprogress.action";
-import { GET_MONTHLY_DASHBOARD_STATS } from "@/src/graphql/actions/get-allmonthlyprogress.action";
-import { GET_REAL_ALL_USER_PROGRESS } from "@/src/graphql/actions/get-alluserprogress.action";
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  Legend,
-  ResponsiveContainer,
-} from "recharts";
-import HUComboBox from "@/src/components/HUCombobox";
-import "react-datetime/css/react-datetime.css";
+import { useState, useMemo } from "react";
+import { gql, useMutation, useQuery } from "@apollo/client";
+import { RefreshCw, CalendarDays } from "lucide-react";
 import MonthlyStaffUsageWidget from "@/src/components/MonthlyStaffUsageWidget";
+import { Bar, WorkCard, Work, Participant, pct, date, fmt } from "./ranking";
+import { Report, ReportRow, ReadModal } from "./report";
+import "./performance.css";
 
-function Dashboard() {
-  type SubSurveyProgress = {
-    startDate: string;
-    endDate: string;
-    targetSample: number;
-    totalPetugas: number;
-    submitCount: number;
-    approvedCount: number;
-    rejectedCount: number;
-    name: string;
-    subSurveyActivityId: string;
+const BOARD = gql`
+  query SurveyPerformance($year: Int!, $choice: String!) {
+    surveyPerformance(year: $year, choice: $choice)
+  }
+`;
+const SAVE = gql`
+  mutation ChooseSurveyIki(
+    $ikiId: String!
+    $name: String!
+    $outcome: String!
+    $target: Float!
+    $expectedId: String!
+  ) {
+    chooseSurveyIki(
+      ikiId: $ikiId
+      name: $name
+      outcome: $outcome
+      target: $target
+      expectedId: $expectedId
+    )
+  }
+`;
+const quarters = [
+  "Januari – Maret",
+  "April – Juni",
+  "Juli – September",
+  "Oktober – Desember",
+];
+type Option = { id: string; code: string; name: string };
+type Employee = {
+  name: string;
+  id: string;
+  own: boolean;
+  employee: string;
+  ids: string[];
+  outcome?: string;
+  target: number;
+};
+type Item = {
+  id: string;
+  team: string;
+  name: string;
+  chief: string;
+  manage: boolean;
+  canChoose: boolean;
+  reports: Report[];
+  employees: Employee[];
+  acts: Work[];
+  target?: number;
+  outcome?: string;
+};
+type WarningRow = {
+  employee: string;
+  own: boolean;
+  activity: string | null;
+  indicator: string | null;
+  parent: string | null;
+  team: string;
+  code: string | null;
+};
+export type Board = {
+  warnings?: WarningRow[];
+  list: Option[];
+  year: number;
+  selected?: string;
+  iku?: Option & {
+    unit: string;
+    objective: string;
+    outcome: string;
+    target: number;
+    activityTarget: number;
   };
-
-  type UserProgress = {
-    user: { id: string; name: string };
-    userId: string;
-    subSurveyActivity: {
-      id: string;
-      name: string;
-      slug: string;
-      surveyActivityId: string;
-      startDate: string;
-      endDate: string;
-      targetSample: number;
-    };
-    subSurveyActivityId: string;
-    totalAssigned: number;
-    submitCount: number;
-    approvedCount: number;
-    rejectedCount: number;
-    lastUpdated: string;
-  };
-
-  const [searchTerm, setSearchTerm] = useState("");
-  const [selectedSurvey, setSelectedSurvey] = useState<string>("");
-  const [selectedSubSurveyId, setSelectedSubSurveyId] = useState<string>("");
-
-  const { data: surveyPogressData } = useQuery<{
-    getAllSubSurveyProgress: SubSurveyProgress[];
-  }>(GET_REAL_ALL_SUB_SURVEY_PROGRESS);
-
-  const { data: monthlyStats } = useQuery(GET_MONTHLY_DASHBOARD_STATS);
-
-  const activeUserIdSet = useMemo(() => {
-    const ids = monthlyStats?.getMonthlySurveyStats?.activeUserIds ?? [];
-    return new Set(ids);
-  }, [monthlyStats]);
-
-  const activeSubSurveyIdSet = useMemo(() => {
-    const ids =
-      monthlyStats?.getMonthlySurveyStats?.activeSubSurveyActivityIds ?? [];
-    return new Set(ids);
-  }, [monthlyStats]);
-
-  const surveyNameOptions = useMemo(() => {
-    const rows = surveyPogressData?.getAllSubSurveyProgress ?? [];
-
-    const onlyActive = activeSubSurveyIdSet.size
-      ? rows.filter((r) => activeSubSurveyIdSet.has(r.subSurveyActivityId))
-      : [];
-
-    const names = [...new Set(onlyActive.map((r) => r.name).filter(Boolean))];
-    return names.map((n) => ({ value: String(n), label: String(n) }));
-  }, [surveyPogressData, activeSubSurveyIdSet]);
-
-  const { data: userProgressData } = useQuery<{
-    allUserSurveyProgress: UserProgress[];
-  }>(GET_REAL_ALL_USER_PROGRESS);
-
-  const aggregatedUserProgress = useMemo(() => {
-    const rows = userProgressData?.allUserSurveyProgress ?? [];
-
-    if (!activeSubSurveyIdSet.size || !activeUserIdSet.size) return [];
-
-    const onlyActive = rows
-      .filter((r) => activeSubSurveyIdSet.has(r.subSurveyActivity.id))
-      .filter((r) => activeUserIdSet.has(r.user.id));
-
-    const filtered = selectedSubSurveyId
-      ? onlyActive.filter((r) => r.subSurveyActivity.id === selectedSubSurveyId)
-      : onlyActive;
-
-    type Agg = {
-      key: string;
-      user: { id: string; name: string };
-      subSurveyActivity: { id: string; name: string };
-      totalAssigned: number;
-      submitCount: number;
-      approvedCount: number;
-      rejectedCount: number;
-      lastUpdated: string;
-    };
-
-    const map = new Map<string, Agg>();
-
-    for (const r of filtered) {
-      const key = `${r.user.id}__${r.subSurveyActivity.id}`;
-      const prev = map.get(key);
-
-      if (!prev) {
-        map.set(key, {
-          key,
-          user: r.user,
-          subSurveyActivity: {
-            id: r.subSurveyActivity.id,
-            name: r.subSurveyActivity.name,
-          },
-          totalAssigned: r.totalAssigned,
-          submitCount: r.submitCount,
-          approvedCount: r.approvedCount,
-          rejectedCount: r.rejectedCount,
-          lastUpdated: r.lastUpdated,
-        });
-      } else {
-        prev.totalAssigned += r.totalAssigned;
-        prev.submitCount += r.submitCount;
-        prev.approvedCount += r.approvedCount;
-        prev.rejectedCount += r.rejectedCount;
-        prev.lastUpdated =
-          new Date(r.lastUpdated) > new Date(prev.lastUpdated)
-            ? r.lastUpdated
-            : prev.lastUpdated;
-      }
-    }
-
-    return Array.from(map.values()).sort(
-      (a, b) => b.approvedCount - a.approvedCount
-    );
-  }, [
-    userProgressData,
-    selectedSubSurveyId,
-    activeSubSurveyIdSet,
-    activeUserIdSet,
-  ]);
-
-  const subSurveyIdOptions = useMemo(() => {
-    const list = userProgressData?.allUserSurveyProgress ?? [];
-
-    const onlyActive = activeSubSurveyIdSet.size
-      ? list.filter((r) => activeSubSurveyIdSet.has(r.subSurveyActivity.id))
-      : [];
-
-    const map = new Map<string, string>();
-    for (const it of onlyActive) {
-      map.set(it.subSurveyActivity.id, it.subSurveyActivity.name);
-    }
-
-    return Array.from(map.entries()).map(([value, label]) => ({
-      value,
-      label,
-    }));
-  }, [userProgressData, activeSubSurveyIdSet]);
-
-  const filteredProgress = useMemo(() => {
-    const rows = surveyPogressData?.getAllSubSurveyProgress ?? [];
-
-    const onlyActive = activeSubSurveyIdSet.size
-      ? rows.filter((r) => activeSubSurveyIdSet.has(r.subSurveyActivityId))
-      : [];
-
-    return !selectedSurvey
-      ? onlyActive
-      : onlyActive.filter((r) =>
-          (r.name || "").toLowerCase().includes(selectedSurvey.toLowerCase())
-        );
-  }, [surveyPogressData, selectedSurvey, activeSubSurveyIdSet]);
-
+  items: Item[];
+  personal?: Array<Work & { person: Participant }>;
+};
+function count(acts: Work[]) {
+  return acts.filter((a) => a.complete).length;
+}
+function Progress({ acts }: { acts: Work[] }) {
   return (
-    <div className="max-w-screen-xl mx-auto px-3 sm:px-6 md:px-8 py-4 space-y-4 font-Poppins">
-      {/* Header */}
-      <div className="bg-orange-50 rounded-lg p-3 md:p-4 font-bold text-lg md:text-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 shadow-md">
-        <span>Beranda</span>
-        {/* <button
-          onClick={fetchEvents}
-          className="bg-blue-600 text-white px-4 py-2 rounded-md text-sm hover:bg-blue-700 transition font-semibold w-full sm:w-auto"
+    <span>
+      {pct(count(acts), acts.length)} · {count(acts)}/{acts.length} selesai
+    </span>
+  );
+}
+function MyIki({
+  items,
+  reload,
+}: {
+  items: Item[];
+  reload: () => Promise<unknown>;
+}) {
+  const [id, select] = useState(""),
+    [msg, notify] = useState("");
+  const [save, { loading }] = useMutation(SAVE);
+  const choices = items.filter((i) => i.canChoose);
+  const item = choices.find((i) => i.id === id),
+    mine = item?.employees.find((e) => e.own);
+  if (!choices.length) return null;
+  return (
+    <details className="kp-own">
+      <summary>Susun IKI Pegawai saya</summary>
+      <label>
+        IKI Ketua Tim
+        <select
+          value={id}
+          onChange={(e) => {
+            select(e.target.value);
+            notify("");
+          }}
         >
-          Refresh
-        </button> */}
-      </div>
-
-      {/* Toolbar pencarian */}
-      <div className="bg-white rounded-lg p-3 shadow flex flex-col sm:flex-row gap-2 sm:items-center sm:justify-between">
-        <label className="text-sm font-medium">Cari kegiatan</label>
-        <input
-          type="text"
-          placeholder="Nama kegiatan / info …"
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          className="border focus:outline-none border-gray-300 bg-white rounded-md px-3 py-2 text-sm w-full sm:max-w-sm"
-        />
-      </div>
-
-      <MonthlyStaffUsageWidget />
-
-      {/* ======= Chart & Leaderboard ======= */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-        {/* Kiri: Chart + Filter */}
-        <div className="bg-orange-50 p-4 rounded-lg shadow-md w-full">
-          <div className="mb-3 md:mb-4">
-            <label className="font-semibold">Filter Kegiatan Survei:</label>
-            <HUComboBox
-              value={selectedSurvey || null}
-              onValueChange={(v) => setSelectedSurvey(v ?? "")}
-              options={surveyNameOptions}
-              placeholder="Semua Survei"
+          <option value="">Pilih induk IKI</option>
+          {choices.map((i) => (
+            <option key={i.id} value={i.id}>
+              {i.team} · {i.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {item && (
+        <form
+          key={item.id + (mine?.id ?? "")}
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const f = new FormData(e.currentTarget);
+            notify("");
+            try {
+              await save({
+                variables: {
+                  ikiId: item.id,
+                  name: f.get("name"),
+                  outcome: f.get("outcome"),
+                  target: Number(f.get("target")),
+                  expectedId: mine?.id ?? "",
+                },
+              });
+              await reload();
+              notify("IKI Anda tersimpan.");
+            } catch (err: any) {
+              notify(err.message);
+            }
+          }}
+        >
+          <small>
+            Induk · {item.name} · {item.chief}. Capaian mengikuti kegiatan yang
+            Anda ikuti di bawah IKI ini.
+          </small>
+          <label>
+            Sasaran pegawai
+            <textarea
+              required
+              name="outcome"
+              maxLength={1500}
+              defaultValue={mine?.outcome ?? ""}
             />
-          </div>
-
-          <div className="w-full h-64 md:h-80">
-            <ResponsiveContainer>
-              <BarChart
-                data={filteredProgress}
-                margin={{ top: 20, right: 20, left: 4, bottom: 20 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis
-                  dataKey="name"
-                  angle={-15}
-                  textAnchor="end"
-                  height={60}
-                  interval={0}
-                />
-                <YAxis />
-                <Tooltip contentStyle={{ background: "rgb(var(--ui-surface))", color: "rgb(var(--ui-ink))", borderColor: "rgb(var(--ui-line))" }} cursor={{fill:"rgb(var(--ui-selected))"}} />
-                <Legend />
-                <Bar
-                  dataKey="targetSample"
-                  fill="#f97316"
-                  name="Target Sampel"
-                />
-                <Bar
-                  dataKey="submitCount"
-                  fill="#3b82f6"
-                  name="Submit Sampel"
-                />
-                <Bar dataKey="approvedCount" fill="#22c55e" name="Approved" />
-                {/* <Bar dataKey="rejectedCount" fill="#ef4444" name="Rejected" /> */}
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        {/* Kanan: Pencapaian Petugas */}
-        <div className="bg-orange-50 rounded-lg shadow-md p-4 w-full h-fit">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-2">
-            <label className="font-semibold">Pencapaian Petugas</label>
-            <HUComboBox
-              value={selectedSubSurveyId || null}
-              onValueChange={(v) => setSelectedSubSurveyId(v ?? "")}
-              options={subSurveyIdOptions}
-              placeholder="Semua Kegiatan"
+          </label>
+          <label>
+            IKI Pegawai
+            <textarea
+              required
+              name="name"
+              maxLength={500}
+              defaultValue={mine?.name ?? ""}
             />
-          </div>
-
-          <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
-            {aggregatedUserProgress.map((agg) => {
-              const percent =
-                agg.totalAssigned > 0
-                  ? Math.round(
-                      ((agg.submitCount + agg.rejectedCount) /
-                        agg.totalAssigned) *
-                        100
-                    )
-                  : 0;
-
-              const percentApproved =
-                agg.totalAssigned > 0
-                  ? Math.round((agg.approvedCount / agg.totalAssigned) * 100)
-                  : 0;
-
-              const pct = Math.max(0, Math.min(100, percent));
-              const pctApproved = Math.max(0, Math.min(100, percentApproved));
-
+          </label>
+          <label>
+            Target kegiatan selesai (%)
+            <input
+              name="target"
+              required
+              type="number"
+              min={0}
+              max={100}
+              step="any"
+              defaultValue={mine?.target ?? 100}
+            />
+          </label>
+          <button className="kp-btn" disabled={loading}>
+            {mine ? "Perbarui IKI saya" : "Simpan IKI saya"}
+          </button>
+        </form>
+      )}
+      {msg && <p role="status">{msg}</p>}
+    </details>
+  );
+}
+function Annual({ items }: { items: Item[] }) {
+  return (
+    <details className="kp-own">
+      <summary>
+        PK dan capaian tahunan per IKI · {items.length} IKI Ketua Tim
+      </summary>
+      {items.map((i) => (
+        <div className="kp-group" key={i.id}>
+          <b>
+            {i.team} · {i.chief}
+          </b>
+          <p>{i.name}</p>
+          <small>
+            {i.outcome || "Sasaran belum diisi"} · Target {fmt(i.target)}% ·{" "}
+            <Progress acts={i.acts} />
+          </small>
+          <div className="kp-employees">
+            {i.employees.map((e) => {
+              const linked = i.acts.filter((a) => e.ids.includes(a.id));
               return (
-                <div key={agg.key} className="space-y-1">
-                  <div className="flex justify-between font-semibold text-sm">
-                    <span className="truncate pr-2">
-                      {agg.user.name} ·{" "}
-                      <span className="text-gray-700">
-                        {agg.subSurveyActivity.name}
-                      </span>{" "}
-                    </span>
-                    <span>{pct}%</span>
-                  </div>
-
-                  <div className="relative w-full bg-gray-200 rounded-full h-2 overflow-hidden">
-                    <div
-                      className={`absolute inset-y-0 left-0 rounded-full ${
-                        pct >= 80
-                          ? "bg-green-500"
-                          : pct >= 50
-                            ? "bg-yellow-400"
-                            : "bg-red-400"
-                      }`}
-                      style={{ width: `${pct}%` }}
-                      title={`Submit: ${pct}%`}
-                    />
-                    <div
-                      className="absolute inset-y-0 left-0 rounded-full z-10 bg-blue-600"
-                      style={{ width: `${pctApproved}%` }}
-                      title={`Disetujui: ${pctApproved}%`}
-                    />
-                  </div>
-
-                  <p className="text-xs text-gray-600">
-                    Target: {agg.totalAssigned} sampel, Disubmit:{" "}
-                    {agg.submitCount + agg.rejectedCount} sampel, Disetujui:{" "}
-                    {agg.approvedCount} sampel
-                  </p>
-
-                  <div className="flex items-center gap-3 text-[11px] text-gray-600">
-                    <span className="relative inline-flex items-center gap-1">
-                      <span className="absolute inline-block w-9 h-2 rounded bg-green-500 align-middle" />
-                      <span className="absolute inline-block w-6 h-2 z-10 rounded bg-yellow-400 align-middle" />
-                      <span className="absolute inline-block w-3 h-2 z-20 rounded bg-red-400 align-middle" />
-                    </span>
-                    <p className="ml-7">Submit</p>
-                    <span className="inline-flex items-center gap-1">
-                      <span className="inline-block w-3 h-2 rounded bg-blue-600 align-middle" />{" "}
-                      Disetujui
-                    </span>
-                  </div>
-                </div>
+                <table key={e.id} aria-label={"Capaian " + e.employee}>
+                  <colgroup>
+                    <col />
+                    <col style={{ width: "34%" }} />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th colSpan={2}>
+                        {e.employee}
+                        {e.own ? " (saya)" : ""}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>
+                        <small>IKI Pegawai</small>
+                        {e.name}
+                        <small>{e.outcome || "Sasaran belum diisi"}</small>
+                      </td>
+                      <td>
+                        <small>Progres</small>
+                        {linked.length ? (
+                          <>
+                            <b>{pct(count(linked), linked.length)}</b>
+                            <Bar n={count(linked)} d={linked.length} />
+                            <small>
+                              {count(linked)}/{linked.length} selesai
+                            </small>
+                          </>
+                        ) : (
+                          <b>Belum ada kegiatan</b>
+                        )}
+                        <small>Target {fmt(e.target)}%</small>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
               );
             })}
           </div>
         </div>
+      ))}
+    </details>
+  );
+}
+function Warnings({ rows, year }: { rows: WarningRow[]; year: number }) {
+  if (!rows.length) return null;
+  return (
+    <details className="kp-warnings" open={rows.some((w) => w.own)}>
+      <summary>
+        Perlu diperiksa · {rows.length} peringatan IKI Pegawai tahun {year}
+      </summary>
+      {[true, false].map((missing) => {
+        const list = rows.filter((w) => Boolean(w.activity) === missing);
+        if (!list.length) return null;
+        return (
+          <section key={String(missing)}>
+            <h3>
+              {missing
+                ? "Kegiatan tanpa IKI Pegawai yang sesuai"
+                : "IKI Pegawai tanpa kegiatan terhubung"}{" "}
+              ({list.length})
+            </h3>
+            {list.map((w, j) => (
+              <div key={j}>
+                <b>
+                  {w.employee}
+                  {w.own ? " (saya)" : ""}
+                </b>{" "}
+                · {w.team}
+                <p>{w.activity || w.indicator}</p>
+                <small>
+                  {w.parent
+                    ? w.code + " · " + w.parent
+                    : "Kegiatan belum memiliki IKI Ketua Tim."}
+                </small>
+                <p>
+                  {missing
+                    ? w.parent
+                      ? "Pilih IKU terkait lalu susun IKI Pegawai di bawah IKI Ketua Tim ini."
+                      : "Hubungkan kegiatan dengan IKI Ketua Tim di Manajemen Tim."
+                    : "Periksa penugasan pegawai dan IKI Ketua Tim pada kegiatan tahun ini."}
+                </p>
+              </div>
+            ))}
+          </section>
+        );
+      })}
+    </details>
+  );
+}
+function Staff({
+  board,
+  reload,
+}: {
+  board: Board;
+  reload: () => Promise<unknown>;
+}) {
+  const { iku, items } = board;
+  const [search, find] = useState("");
+  const all = items.flatMap((i) => i.acts);
+  const match = (a: Work) =>
+    a.name.toLowerCase().includes(search.trim().toLowerCase());
+  return (
+    <>
+      {board.selected !== "activities" && !board.list.length && (
+        <p className="kp-own">
+          Belum ada IKU terdaftar pada tahun {board.year}. Kegiatan tanpa kaitan
+          indikator ditampilkan di bawah.
+        </p>
+      )}
+      {iku && (
+        <div className="kp-intro">
+          <small>
+            {iku.code} · PK {board.year}
+          </small>
+          <h2>{iku.name}</h2>
+          <details className="kp-purpose">
+            <summary>Tujuan dan sasaran</summary>
+            <p>
+              <b>Tujuan</b> · {iku.objective}
+            </p>
+            <p>
+              <b>Sasaran</b> · {iku.outcome}
+            </p>
+          </details>
+          <div className="kp-metrics">
+            <div>
+              Target PK tahunan
+              <b>
+                {fmt(iku.target)} {iku.unit}
+              </b>
+            </div>
+            <div>
+              Target kegiatan<b>{fmt(iku.activityTarget)}%</b>
+            </div>
+            <div>
+              Kegiatan selesai
+              <b>
+                {count(all)} / {all.length}
+              </b>
+            </div>
+            <div>
+              Progres tahunan<b>{pct(count(all), all.length)}</b>
+            </div>
+          </div>
+          <MyIki items={items} reload={reload} />
+          <Annual items={items} />
+        </div>
+      )}
+      <div className="kp-line">
+        <h2>Realisasi per triwulan</h2>
+        <input
+          placeholder="Cari kegiatan"
+          aria-label="Cari kegiatan"
+          value={search}
+          onChange={(e) => find(e.target.value)}
+        />
       </div>
+      <small>
+        Kegiatan dikelompokkan menurut bulan mulai (WIB). Selesai jika tanggal
+        akhir tercapai dan seluruh target sampel tercacah. Pencarian menyaring
+        grafik dan kartu. Persentase triwulan tetap mencakup seluruh kegiatan.
+        {iku && "Realisasi PK diisi terpisah oleh Ketua Tim."} Tanda — berarti
+        belum tersedia atau pembagi nol.
+      </small>
+      {iku && (
+        <ReadModal
+          label="Perbandingan target dan realisasi PK per triwulan"
+          title={`Laporan PK ${iku.code} tahun ${board.year}`}
+        >
+          <small>
+            Realisasi dilaporkan tiap IKI Ketua Tim dalam satuan {iku.unit}.
+            Laporan tim tidak dijumlahkan karena dapat mengukur keluaran yang
+            sama.
+          </small>
+          {items.map((i) => (
+            <div className="kp-group" key={i.id}>
+              <b>
+                {i.team} · {i.name}
+              </b>
+              <div className="kp-metrics">
+                {quarters.map((_, k) => {
+                  const r = i.reports.find((x) => x.quarter === k + 1);
+                  return (
+                    <div key={k}>
+                      TW {k + 1}
+                      <b>
+                        {fmt(r?.actual)} / {fmt(r?.target)}
+                      </b>
+                      <small>Terhadap TW {pct(r?.actual, r?.target)}</small>
+                      <small>Terhadap PK {pct(r?.actual, iku.target)}</small>
+                      {r?.actual != null && <Bar n={r.actual} d={r.target} />}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </ReadModal>
+      )}
+      <div className="kp-quarter-links">
+        {quarters.map((_, k) => {
+          const rows = all.filter((a) => a.quarter === k + 1);
+          return (
+            <a href={"#tw" + k} key={k}>
+              <b>
+                TW {k + 1} · {pct(count(rows), rows.length)}
+              </b>
+              <Bar n={count(rows)} d={rows.length} />
+              <small>
+                {count(rows)} dari {rows.length} selesai
+              </small>
+            </a>
+          );
+        })}
+      </div>
+      {quarters.map((_, k) => {
+        const q = k + 1,
+          rows = all.filter((a) => a.quarter === q);
+        const shown = rows
+          .filter(match)
+          .sort(
+            (a, b) =>
+              a.start.localeCompare(b.start) ||
+              a.name.localeCompare(b.name, "id"),
+          );
+        return (
+          <section className="kp-quarter" key={q} id={"tw" + k}>
+            <div className="kp-line">
+              <h2>Triwulan {q}</h2>
+              <Progress acts={rows} />
+            </div>
+            {!iku && shown.length > 0 && (
+              <div className="kp-chart">
+                <div className="kp-key">
+                  <span>Disetujui</span>
+                  <span>Dicacah, belum disetujui</span>
+                  <span>Sisa target</span>
+                </div>
+              </div>
+            )}
+            {!rows.length && <p>Belum ada kegiatan pada triwulan ini.</p>}
+            {!!rows.length && !rows.some(match) && (
+              <p>Tidak ada kegiatan yang cocok.</p>
+            )}
+            {iku && (
+              <details className="kp-ikilist">
+                <summary>IKI dan laporan triwulan</summary>
+                {items.map((i) => {
+                  const acts = i.acts
+                    .filter((a) => a.quarter === q)
+                    .sort((a, b) => a.start.localeCompare(b.start));
+                  const report = i.reports.find((r) => r.quarter === q);
+                  if (!acts.length && !report && !i.manage) return null;
+                  if (search && !acts.some(match)) return null;
+                  return (
+                    <details key={i.id} className="kp-compact">
+                      <summary>
+                        {i.team} · {i.name} <Progress acts={acts} />
+                      </summary>
+                      <small>
+                        {i.team} · {i.chief}
+                      </small>
+
+                      {iku && (
+                        <>
+                          <p>{i.outcome || iku.outcome}</p>
+                          <small>
+                            IKI Ketua Tim · <Progress acts={acts} /> · Target
+                            tahunan {fmt(i.target)}%
+                          </small>
+                          {i.employees.length > 0 && acts.length > 0 && (
+                            <details className="kp-sub">
+                              <summary>
+                                IKI Pegawai · {i.employees.length}
+                              </summary>
+                              {i.employees.map((e) => (
+                                <div key={e.id} className="kp-sub">
+                                  <b>
+                                    {e.employee} · {e.name}
+                                  </b>
+                                  <small>
+                                    {e.outcome || "Sasaran belum diisi"} ·{" "}
+                                    <Progress
+                                      acts={acts.filter((a) =>
+                                        e.ids.includes(a.id),
+                                      )}
+                                    />
+                                  </small>
+                                </div>
+                              ))}
+                            </details>
+                          )}
+                          {acts.length > 0 && (
+                            <details className="kp-sub">
+                              <summary>
+                                Kegiatan terkait ({acts.length})
+                              </summary>
+                              <div className="kp-cards">
+                                {acts.filter(match).map((a) => (
+                                  <WorkCard
+                                    key={a.id}
+                                    a={a}
+                                    team={i.team}
+                                    indicator={i.name}
+                                    employees={i.employees.filter((e) =>
+                                      e.ids.includes(a.id),
+                                    )}
+                                  />
+                                ))}
+                              </div>
+                            </details>
+                          )}
+                          <ReportRow
+                            id={i.id}
+                            quarter={q}
+                            name={i.name}
+                            unit={iku.unit}
+                            annual={iku.target}
+                            report={report}
+                            manage={i.manage}
+                            reload={reload}
+                          />
+                        </>
+                      )}
+                    </details>
+                  );
+                })}
+              </details>
+            )}
+            {!iku && (
+              <div className="kp-cards">
+                {shown.map((a) => {
+                  const i = items.find((item) => item.acts.includes(a))!;
+                  return (
+                    <WorkCard
+                      a={a}
+                      key={a.id}
+                      team={i.team}
+                      indicator=""
+                      employees={i.employees.filter((e) =>
+                        e.ids.includes(a.id),
+                      )}
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        );
+      })}
+    </>
+  );
+}
+function ExcelExport({ year, iku, items }: { year: number; iku: NonNullable<Board["iku"]>; items: Board["items"] }) {
+  const [busy, setBusy] = useState(false),
+    [message, setMessage] = useState("");
+  async function download() {
+    setBusy(true);
+    setMessage("");
+    try {
+      const lib = await import("./annualExcel");
+      const buffer = await lib.exportAnnual({ year, iku, items });
+      const code = iku.code.replace(/[^\p{L}\p{N}._-]+/gu, "-").slice(0, 80);
+      const url = URL.createObjectURL(
+        new Blob([buffer], {
+          type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        }),
+      );
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "SIMANIS-IKU-" + code + "-" + year + ".xlsx";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      setMessage("File Excel IKU " + iku.code + " tahun " + year + " siap diunduh.");
+    } catch {
+      setMessage("Ekspor gagal. Periksa koneksi lalu coba kembali.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="kp-line">
+      <button
+        className="kp-btn"
+        type="button"
+        disabled={busy}
+        onClick={download}
+      >
+        {busy ? "Menyiapkan Excel…" : "Ekspor Excel IKU " + iku.code + " · " + year}
+      </button>
+      <small role="status">
+        {message || "Hanya IKU terpilih beserta IKI, laporan TW I–IV, dan kegiatan terkait."}
+        </small>
     </div>
   );
 }
-
-export default Dashboard;
+export default function Dashboard() {
+  const current = new Date(Date.now() + 7 * 3600000).getUTCFullYear();
+  const [indicators, setIndicators] = useState(false);
+  const [year, setYear] = useState(current),
+    [choice, choose] = useState("");
+  const { data, error, loading, refetch } = useQuery<{
+    surveyPerformance: string;
+  }>(BOARD, {
+    variables: { year, choice: indicators ? choice : "activities" },
+    fetchPolicy: "no-cache",
+    notifyOnNetworkStatusChange: true,
+  });
+  const board = useMemo<Board | undefined>(
+    () =>
+      data?.surveyPerformance ? JSON.parse(data.surveyPerformance) : undefined,
+    [data],
+  );
+  const selected = board?.selected ?? board?.iku?.id ?? "unlinked";
+  const chosenIku = board?.list.find((i) => i.id === selected);
+  return (
+    <div className="kp max-w-screen-xl mx-auto px-3 sm:px-6 md:px-8 py-4 font-Poppins">
+      <header className="kp-line page-title p-3 md:p-4">
+        <h1>Beranda · Monitoring kinerja</h1>
+        <div className="kp-line">
+          <CalendarDays size={18} />
+          <select
+            aria-label="Tahun kinerja"
+            value={year}
+            onChange={(e) => {
+              setYear(+e.target.value);
+              choose("");
+            }}
+          >
+            {Array.from({ length: 14 }, (_, i) => current + 2 - i).map((y) => (
+              <option key={y}>{y}</option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="kp-btn"
+            disabled={loading}
+            onClick={() => void refetch().catch(() => {})}
+          >
+            <RefreshCw size={15} /> Perbarui
+          </button>
+        </div>
+      </header>
+      <nav className="kp-tabs" aria-label="Tampilan Beranda">
+        <button
+          type="button"
+          aria-pressed={!indicators}
+          onClick={() => setIndicators(false)}
+        >
+          Kegiatan dan Petugas
+        </button>
+        <button
+          type="button"
+          aria-pressed={indicators}
+          onClick={() => setIndicators(true)}
+        >
+          Indikator Kinerja Utama
+        </button>
+      </nav>
+      {error ? (
+        <p role="alert">
+          Monitoring belum dapat dimuat. Periksa jaringan atau hubungi pengelola
+          SIMANIS.
+        </p>
+      ) : !board || board.year !== year ? (
+        <p role="status">Memuat kinerja…</p>
+      ) : (
+        <>
+          {!indicators && !board.personal && (
+            <MonthlyStaffUsageWidget key={year} year={year} />
+          )}
+          {indicators && !board.personal && (
+            <Warnings key={year} rows={board.warnings ?? []} year={year} />
+          )}
+          {indicators && !!board.list.length && (
+            <label>
+              Indikator Kinerja Utama
+              <span className="kp-iku-choice">
+                <span aria-hidden="true" className="kp-iku-value">
+                  {chosenIku ? `${chosenIku.code} · ${chosenIku.name}` : "Kegiatan tanpa IKU / IKI"}
+                </span>
+                <select value={selected} onChange={(e) => choose(e.target.value)}>
+                  {board.list.map((i) => (
+                    <option key={i.id} value={i.id}>
+                      {i.code} · {i.name}
+                    </option>
+                  ))}
+                  <option value="unlinked">Kegiatan tanpa IKU / IKI</option>
+                </select>
+              </span>
+            </label>
+          )}
+          {indicators && !board.personal && board.iku && (
+            <ExcelExport
+              key={year + ":" + board.iku.id}
+              year={year}
+              iku={board.iku}
+              items={board.items}
+            />
+          )}
+          {indicators && !board.list.length ? (
+            <section className="kp-own">
+              <h2>Belum ada indikator untuk {year}</h2>
+              <p>
+                Seluruh progres penugasan tetap tersedia di tab Kegiatan dan
+                Petugas.
+              </p>
+            </section>
+          ) : board.personal ? (
+            <>
+              <h2>Capaian saya</h2>
+              {quarters.map((_, k) => {
+                const list = board.personal!.filter((a) => a.quarter === k + 1);
+                return (
+                  <section className="kp-quarter" key={k}>
+                    <h3>Triwulan {k + 1}</h3>
+                    {!list.length && <small>Belum ada penugasan.</small>}
+                    {list.map((a) => (
+                      <div key={a.id} className="kp-group">
+                        <b>{a.name}</b>
+                        <small>
+                          {date(a.start)} – {date(a.end)}
+                        </small>
+                        <p>
+                          {a.person.done} / {a.person.target} sampel ·{" "}
+                          {pct(a.person.done, a.person.target)} ·{" "}
+                          {a.person.approved} disetujui
+                        </p>
+                        <Bar n={a.person.done} d={a.person.target} />
+                      </div>
+                    ))}
+                  </section>
+                );
+              })}
+            </>
+          ) : (
+            <Staff key={year + selected} board={board} reload={refetch} />
+          )}
+        </>
+      )}
+    </div>
+  );
+}
